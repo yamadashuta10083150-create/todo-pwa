@@ -24,3 +24,28 @@ footer { display: flex; justify-content: space-between; align-items: center; mar
 .error { color: #ff3b30; font-size: 14px; margin: 8px 0 0; }
 .bell { display: block; color: #4f46e5; font-size: 12px; margin-top: 2px; }
 .editbox { flex: 1; display: grid; gap: 6px; min-width: 0; }
+
+/* --- v2: modal / fab --- */
+.add, .when, .editbox { display: none; }
+.due { display: block; color: #636366; font-size: 12px; margin-top: 2px; }
+.due.over { color: #ff3b30; }
+li span { cursor: pointer; }
+.fab { position: fixed; right: calc(20px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 56px; height: 56px; border-radius: 50%; font-size: 30px; line-height: 1; padding: 0; box-shadow: 0 4px 14px rgba(79,70,229,.45); }
+.backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+.modal { background: #fff; width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
+@media (min-width: 600px) { .backdrop { align-items: center; } .modal { border-radius: 18px; } }
+.modal h2 { margin: 0; font-size: 18px; }
+.modal label { display: grid; gap: 6px; font-size: 14px; color: #636366; }
+.modal input { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid #d1d1d6; border-radius: 10px; min-width: 0; color: #1c1c1e; }
+.modal fieldset { border: 1px solid #e5e5ea; border-radius: 12px; padding: 10px 12px 12px; display: grid; gap: 10px; margin: 0; }
+.modal fieldset:disabled { opacity: .55; }
+.modal legend { font-size: 14px; color: #636366; padding: 0 6px; }
+.rrow { display: grid; gap: 2px; }
+.rfields { display: flex; align-items: center; gap: 6px; }
+.rfields input { width: 64px; text-align: center; }
+.rfields .ghost { margin-left: auto; }
+.hint { color: #8e8e93; font-size: 12px; margin: 0; }
+.sub { background: #e5e5ea; color: #333; }
+button:disabled { opacity: .45; cursor: default; }
+.actions { display: flex; gap: 8px; justify-content: flex-end; }
+main { padding-bottom: 100px; }

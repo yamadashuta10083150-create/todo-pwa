@@ -33,22 +33,40 @@ async function currentSubscription() {
   return sub ? sub.toJSON() : null
 }
 
-// remindAt(ISO)があり未完了ならサーバーに登録、それ以外は削除
-export async function syncReminder(todo, { allowPrompt = false } = {}) {
+export const fireTime = (todo, r) =>
+  new Date(new Date(todo.dueAt).getTime() - (r.days * 24 + r.hours) * 3600e3)
+
+// 有効なリマインド = 未完了 + 期日あり + 発火時刻が未来
+const activeReminders = (todo) =>
+  todo && !todo.done && todo.dueAt ? todo.reminders.filter((r) => fireTime(todo, r) > new Date()) : []
+
+// prev → next の差分をサーバーに反映する (登録/更新と削除)
+export async function syncTodo(prev, next, { allowPrompt = false } = {}) {
   if (!API) return
-  const want = todo.remindAt && !todo.done
-  if (want) {
+  const put = activeReminders(next)
+  const keep = new Set(put.map((r) => r.id))
+  const del = (prev?.reminders || []).filter((r) => !keep.has(r.id))
+
+  if (put.length) {
     const subscription = allowPrompt ? await ensureSubscription() : await currentSubscription()
     if (!subscription) throw new Error('通知が未設定です')
-    const r = await fetch(`${API}/api/reminders/${todo.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ subscription, title: todo.text, remind_at: todo.remindAt }),
-    })
-    if (!r.ok) throw new Error(`サーバーエラー (${r.status})`)
-  } else {
+    for (const r of put) {
+      const res = await fetch(`${API}/api/reminders/${r.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          subscription,
+          title: next.text.slice(0, 200),
+          remind_at: fireTime(next, r).toISOString(),
+        }),
+      })
+      if (!res.ok) throw new Error(`サーバーエラー (${res.status})`)
+    }
+  }
+  if (del.length) {
     const subscription = await currentSubscription()
     if (!subscription) return
-    await fetch(`${API}/api/reminders/${todo.id}?endpoint=${encodeURIComponent(subscription.endpoint)}`, { method: 'DELETE' })
+    const ep = encodeURIComponent(subscription.endpoint)
+    await Promise.all(del.map((r) => fetch(`${API}/api/reminders/${r.id}?endpoint=${ep}`, { method: 'DELETE' })))
   }
 }
