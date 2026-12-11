@@ -18,3 +18,9 @@ li.empty { justify-content: center; color: #8e8e93; }
 .ghost { background: transparent; color: #8e8e93; padding: 6px 10px; }
 .del:hover { color: #ff3b30; }
 footer { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: #8e8e93; }
+.add { flex-wrap: wrap; }
+.when { flex-basis: 100%; display: flex; align-items: center; gap: 8px; font-size: 14px; color: #636366; }
+.when input { font: inherit; font-size: 16px; padding: 6px 8px; border: 1px solid #d1d1d6; border-radius: 10px; }
+.error { color: #ff3b30; font-size: 14px; margin: 8px 0 0; }
+.bell { display: block; color: #4f46e5; font-size: 12px; margin-top: 2px; }
+.editbox { flex: 1; display: grid; gap: 6px; min-width: 0; }
