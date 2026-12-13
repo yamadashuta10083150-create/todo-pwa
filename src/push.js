@@ -1,3 +1,5 @@
+import { fireTime } from './reminder.js'
+
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 
 export const pushSupported = () =>
@@ -33,8 +35,6 @@ async function currentSubscription() {
   return sub ? sub.toJSON() : null
 }
 
-export const fireTime = (todo, r) =>
-  new Date(new Date(todo.dueAt).getTime() - (r.days * 24 + r.hours) * 3600e3)
 
 // 有効なリマインド = 未完了 + 期日あり + 発火時刻が未来
 const activeReminders = (todo) =>

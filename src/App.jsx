@@ -1,26 +1,20 @@
 import { useEffect, useState } from 'react'
 import { pushSupported, syncTodo } from './push.js'
 import TodoModal from './TodoModal.jsx'
+import { normalizeReminder, offsetLabel } from './reminder.js'
 
 const KEY = 'todos-v1'
 
 // 旧形式 {remindAt} → 新形式 {dueAt, reminders[]} に変換
 const normalize = (t) => {
-  if (t.reminders) return t
-  if (t.remindAt) return { ...t, dueAt: t.remindAt, reminders: [{ id: t.id, days: 0, hours: 0 }] }
+  if (t.reminders) return { ...t, reminders: t.reminders.map(normalizeReminder) }
+  if (t.remindAt) return { ...t, dueAt: t.remindAt, reminders: [{ id: t.id, minutes: 0 }] }
   return { ...t, dueAt: null, reminders: [] }
 }
 const load = () => {
   try { return (JSON.parse(localStorage.getItem(KEY)) || []).map(normalize) } catch { return [] }
 }
 const fmt = (iso) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-export const offsetLabel = (r) => {
-  const p = []
-  if (r.days) p.push(`${r.days}日`)
-  if (r.hours) p.push(`${r.hours}時間`)
-  return p.length ? `${p.join('')}前` : '期日ちょうど'
-}
-
 export default function App() {
   const [todos, setTodos] = useState(load)
   const [modal, setModal] = useState(null) // null | 'new' | todo
@@ -78,7 +72,7 @@ export default function App() {
                 <small className={`due ${!t.done && new Date(t.dueAt) < now ? 'over' : ''}`}>📅 {fmt(t.dueAt)}</small>
               )}
               {t.dueAt && t.reminders.length > 0 && (
-                <small className="bell">🔔 {t.reminders.map((r) => offsetLabel(r)).join(' / ')}</small>
+                <small className="bell">🔔 {[...t.reminders].sort((a, b) => a.minutes - b.minutes).map((r) => offsetLabel(r.minutes)).join(' / ')}</small>
               )}
             </span>
             <button className="ghost" onClick={() => setModal(t)} aria-label="編集">✎</button>

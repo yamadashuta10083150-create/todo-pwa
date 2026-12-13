@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react'
-import { fireTime } from './push.js'
+import { MAX_REMINDERS as MAX, PRESETS, UNITS, offsetLabel, fireTime } from './reminder.js'
 
-const MAX = 5
 const p2 = (n) => String(n).padStart(2, '0')
 const toLocalInput = (iso) => {
   if (!iso) return ''
   const d = new Date(iso)
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`
 }
-const clamp = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)))
 const fmt = (d) => d.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 export default function TodoModal({ todo, pushOk, onSave, onClose }) {
   const [text, setText] = useState(todo?.text || '')
   const [due, setDue] = useState(toLocalInput(todo?.dueAt))
   const [reminders, setReminders] = useState(todo?.reminders || [])
+  const [customOpen, setCustomOpen] = useState(false)
+  const [num, setNum] = useState('10')
+  const [unit, setUnit] = useState('min')
 
   useEffect(() => {
     const h = (e) => e.key === 'Escape' && onClose()
@@ -23,8 +24,20 @@ export default function TodoModal({ todo, pushOk, onSave, onClose }) {
   }, [onClose])
 
   const dueAt = due ? new Date(due).toISOString() : null
-  const setR = (id, patch) => setReminders(reminders.map((r) => (r.id === id ? { ...r, ...patch } : r)))
-  const addR = () => setReminders([...reminders, { id: crypto.randomUUID(), days: 0, hours: 1 }])
+  const has = (m) => reminders.some((r) => r.minutes === m)
+  const full = reminders.length >= MAX
+
+  const toggle = (m) => {
+    if (has(m)) setReminders(reminders.filter((r) => r.minutes !== m))
+    else if (!full) setReminders([...reminders, { id: crypto.randomUUID(), minutes: m }])
+  }
+  const addCustom = () => {
+    const n = Math.floor(Number(num))
+    const m = n * UNITS.find((u) => u.key === unit).mult
+    if (!(n > 0) || m > 60 * 24 * 365 || has(m) || full) return
+    setReminders([...reminders, { id: crypto.randomUUID(), minutes: m }])
+    setCustomOpen(false)
+  }
 
   const submit = (e) => {
     e.preventDefault()
@@ -38,6 +51,9 @@ export default function TodoModal({ todo, pushOk, onSave, onClose }) {
       reminders: dueAt ? reminders : [],
     })
   }
+
+  const customs = reminders.filter((r) => !PRESETS.some((p) => p.minutes === r.minutes))
+  const sorted = [...reminders].sort((a, b) => a.minutes - b.minutes)
 
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -54,25 +70,44 @@ export default function TodoModal({ todo, pushOk, onSave, onClose }) {
 
         <fieldset disabled={!dueAt}>
           <legend>リマインド（{reminders.length}/{MAX}）</legend>
-          {!dueAt && <p className="hint">期日を設定するとリマインドを追加できます</p>}
+          {!dueAt && <p className="hint">期日を設定するとリマインドを選べます</p>}
           {dueAt && !pushOk && <p className="error">この環境では通知を使えません（iPhoneはホーム画面に追加して開いてください）</p>}
-          {reminders.map((r) => {
-            const at = dueAt ? fireTime({ dueAt }, r) : null
-            const past = at && at <= new Date()
-            return (
-              <div className="rrow" key={r.id}>
-                <div className="rfields">
-                  <input type="number" inputMode="numeric" min="0" max="365" value={r.days}
-                    onChange={(e) => setR(r.id, { days: clamp(e.target.value, 365) })} aria-label="日" /> 日
-                  <input type="number" inputMode="numeric" min="0" max="23" value={r.hours}
-                    onChange={(e) => setR(r.id, { hours: clamp(e.target.value, 23) })} aria-label="時間" /> 時間前
-                  <button type="button" className="ghost del" onClick={() => setReminders(reminders.filter((x) => x.id !== r.id))} aria-label="削除">✕</button>
-                </div>
-                {at && <small className={past ? 'error' : 'hint'}>{past ? '過ぎているため通知されません' : `🔔 ${fmt(at)} に通知`}</small>}
-              </div>
-            )
-          })}
-          <button type="button" className="sub" onClick={addR} disabled={reminders.length >= MAX}>＋ リマインドを追加</button>
+
+          <div className="chips">
+            {PRESETS.map((p) => (
+              <button type="button" key={p.minutes} className={`chip ${has(p.minutes) ? 'on' : ''}`}
+                disabled={!has(p.minutes) && full} onClick={() => toggle(p.minutes)}>{p.label}</button>
+            ))}
+            {customs.map((r) => (
+              <button type="button" key={r.id} className="chip on" onClick={() => toggle(r.minutes)}>{offsetLabel(r.minutes)} ✕</button>
+            ))}
+            <button type="button" className="chip dashed" disabled={full} onClick={() => setCustomOpen(!customOpen)}>＋ カスタム</button>
+          </div>
+
+          {customOpen && (
+            <div className="custom">
+              <input type="number" inputMode="numeric" min="1" value={num} onChange={(e) => setNum(e.target.value)} aria-label="数値" />
+              <select value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="単位">
+                {UNITS.map((u) => <option key={u.key} value={u.key}>{u.label}</option>)}
+              </select>
+              <span>前</span>
+              <button type="button" onClick={addCustom}>追加</button>
+            </div>
+          )}
+
+          {dueAt && sorted.length > 0 && (
+            <ul className="fires">
+              {sorted.map((r) => {
+                const at = fireTime({ dueAt }, r)
+                const past = at <= new Date()
+                return (
+                  <li key={r.id} className={past ? 'past' : ''}>
+                    🔔 {fmt(at)}（{offsetLabel(r.minutes)}）{past && ' ― 過ぎているため通知されません'}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
         </fieldset>
 
         <div className="actions">
