@@ -17,9 +17,9 @@ export default defineConfig({
       injectManifest: { globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'] },
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'TODO',
-        short_name: 'TODO',
-        description: 'シンプルなTODOアプリ',
+        name: 'ワリマ',
+        short_name: 'ワリマ',
+        description: 'TODOと割り勘のアプリ',
         lang: 'ja',
         theme_color: '#4f46e5',
         background_color: '#f5f5f7',

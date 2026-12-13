@@ -116,7 +116,7 @@ function Login() {
   const go = () => login().catch((e) => setError(`ログインに失敗しました: ${e.code || e.message}`))
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
-      <h1 className="text-3xl font-bold text-primary">TODO</h1>
+      <h1 className="text-3xl font-bold text-primary">ワリマ</h1>
       <p className="text-sm text-muted-foreground">ログインすると、どの端末でも同じタスクとリマインドを使えます。</p>
       {firebaseReady
         ? <Button size="lg" onClick={go}>Googleでログイン</Button>
