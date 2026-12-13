@@ -8,7 +8,10 @@ import TodoModal from './TodoModal.jsx'
 import ReminderSheet from './ReminderSheet.jsx'
 import { normalizeReminder, offsetLabel } from './reminder.js'
 import { PERSIST_KEY } from './queryClient.js'
-import { Bell, BellOff, CalendarDays, LogOut, Pencil, Plus, X } from 'lucide-react'
+import { Bell, BellOff, CalendarDays, ListTodo, LogOut, Pencil, Plus, Wallet, X } from 'lucide-react'
+import Warikan from './Warikan.jsx'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { sheetClass } from '@/lib/sheet'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -35,7 +38,77 @@ export default function App() {
 
   if (user === undefined) return <main className="p-6 text-center text-sm text-muted-foreground">読み込み中…</main>
   if (!user) return <Login />
-  return <Todos key={user.uid} user={user} />
+  return <Shell key={user.uid} user={user} />
+}
+
+const JOIN_KEY = 'join-code'
+
+// ログイン後の本体: 下のナビで TODO / 割り勘 を切り替える。招待リンク(?join=)で開いたら参加確認を出す
+function Shell({ user }) {
+  const qc = useQueryClient()
+  const [joinCode, setJoinCode] = useState(() => {
+    const c = new URLSearchParams(location.search).get('join')
+    if (c) { sessionStorage.setItem(JOIN_KEY, c); history.replaceState(null, '', location.pathname) }
+    return c || sessionStorage.getItem(JOIN_KEY)
+  })
+  const [tab, setTab] = useState(joinCode ? 'warikan' : 'todo')
+  const [openId, setOpenId] = useState(null)
+  const closeJoin = () => { sessionStorage.removeItem(JOIN_KEY); setJoinCode(null) }
+
+  const doLogout = async () => {
+    try { const sub = await currentSubscription(); if (sub) await api.deleteDevice(sub.endpoint) } catch { /* 無視 */ }
+    qc.clear()
+    localStorage.removeItem(PERSIST_KEY)
+    logout()
+  }
+
+  const tabs = [['todo', 'TODO', ListTodo], ['warikan', '割り勘', Wallet]]
+  return (
+    <>
+      <div hidden={tab !== 'todo'}><Todos user={user} onLogout={doLogout} /></div>
+      <main className="mx-auto max-w-xl px-4 pt-5 pb-40" hidden={tab !== 'warikan'}>
+        <Warikan user={user} openId={openId} onOpened={() => setOpenId(null)} />
+      </main>
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-2 border-t bg-card pb-[env(safe-area-inset-bottom)]" aria-label="画面の切り替え">
+        {tabs.map(([k, label, Icon]) => (
+          <button key={k} onClick={() => setTab(k)} aria-current={tab === k ? 'page' : undefined}
+            className={cn('flex flex-col items-center gap-0.5 py-2 text-xs', tab === k ? 'font-semibold text-primary' : 'text-muted-foreground')}>
+            <Icon className="size-6" />{label}
+          </button>
+        ))}
+      </nav>
+      {joinCode && <JoinDialog code={joinCode} user={user} onClose={closeJoin} onJoined={(id) => { closeJoin(); setOpenId(id); setTab('warikan') }} />}
+    </>
+  )
+}
+
+function JoinDialog({ code, user, onClose, onJoined }) {
+  const qc = useQueryClient()
+  const info = useQuery({ queryKey: ['invite', code], queryFn: () => api.eventInvite(code), retry: false })
+  const join = useMutation({
+    mutationFn: () => api.joinEvent(code),
+    onSuccess: (e) => {
+      qc.setQueryData(['events', user.uid], (old = []) => (old.some((x) => x.id === e.id) ? old.map((x) => (x.id === e.id ? e : x)) : [e, ...old]))
+      onJoined(e.id)
+    },
+  })
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={sheetClass} showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>割り勘に招待されています</DialogTitle>
+          <DialogDescription>
+            {info.isPending ? '確認中…' : info.error ? '招待リンクが無効です。送ってくれた人に確認してください。' : `「${info.data.name}」(${info.data.members}人) に参加しますか？`}
+          </DialogDescription>
+        </DialogHeader>
+        {join.error && <p className="text-sm text-destructive">参加できませんでした。もう一度お試しください。</p>}
+        <DialogFooter className="flex-row justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>キャンセル</Button>
+          <Button disabled={!info.data || join.isPending} onClick={() => join.mutate()}>参加する</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 function Login() {
@@ -64,7 +137,7 @@ async function fetchTodos() {
   return api.listTodos()
 }
 
-export function Todos({ user }) {
+export function Todos({ user, onLogout }) {
   const qc = useQueryClient()
   const key = ['todos', user.uid]
   const [modal, setModal] = useState(null) // null | 'new' | todo
@@ -181,13 +254,6 @@ export function Todos({ user }) {
   const sheetAction = (action) => { actionM.mutate({ id: remindId, action }); setRemindId(null) }
   const remindTodo = todos.find((t) => t.id === remindId && !t.done)
 
-  const doLogout = async () => {
-    try { const sub = await currentSubscription(); if (sub) await api.deleteDevice(sub.endpoint) } catch { /* 無視 */ }
-    qc.clear()
-    localStorage.removeItem(PERSIST_KEY)
-    logout()
-  }
-
   // 親子ツリー: 最上位(親が無い/見つからない)を新しい順、子は作成順に並べる
   const ids = new Set(todos.map((t) => t.id))
   const kids = (id) => todos.filter((t) => t.parentId === id).reverse()
@@ -209,12 +275,12 @@ export function Todos({ user }) {
   const shownError = error || (query.error && !query.data ? query.error.message : '')
 
   return (
-    <main className="mx-auto max-w-xl px-4 pt-5 pb-28">
+    <main className="mx-auto max-w-xl px-4 pt-5 pb-40">
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-primary">TODO</h1>
         <div className="flex items-center gap-1 text-sm text-muted-foreground">
           <span>{user.displayName || 'ログイン中'}</span>
-          <Button variant="ghost" size="sm" onClick={doLogout}><LogOut />ログアウト</Button>
+          <Button variant="ghost" size="sm" onClick={onLogout}><LogOut />ログアウト</Button>
         </div>
       </header>
       <div className="my-2 text-sm">
@@ -284,7 +350,7 @@ export function Todos({ user }) {
         <span>残り {left} 件</span>
         {todos.some((t) => t.done) && <Button variant="ghost" size="sm" onClick={clearDone}>完了を削除</Button>}
       </footer>
-      <Button size="icon" className="fixed right-5 bottom-5 size-14 rounded-full shadow-lg [&_svg]:size-7" onClick={() => setModal('new')} aria-label="新規作成"><Plus /></Button>
+      <Button size="icon" className="fixed right-5 bottom-24 size-14 rounded-full shadow-lg [&_svg]:size-7" onClick={() => setModal('new')} aria-label="新規作成"><Plus /></Button>
       {remindTodo && !modal && (
         <ReminderSheet todo={remindTodo} onAction={sheetAction} onClose={() => setRemindId(null)} />
       )}

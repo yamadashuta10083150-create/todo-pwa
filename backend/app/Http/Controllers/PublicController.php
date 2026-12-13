@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\RecurringExpenses;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -24,6 +25,7 @@ class PublicController extends Controller
         $token = (string) config('services.webpush.cron_token');
         abort_unless($token !== '' && hash_equals($token, (string) $request->bearerToken()), 401);
 
+        RecurringExpenses::run(); // 定期支出(割り勘)
         Artisan::call('reminders:send');
 
         return response()->json(['output' => trim(Artisan::output())]);
