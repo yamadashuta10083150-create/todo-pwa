@@ -97,6 +97,9 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // Neon の接続プーラー(pgbouncer)越しでは、サーバー側のプリペアド文がスキーマ変更後に
+            // 'cached plan must not change result type' で失敗するため、エミュレートで送る
+            'options' => [PDO::ATTR_EMULATE_PREPARES => true],
         ],
 
         'sqlsrv' => [
