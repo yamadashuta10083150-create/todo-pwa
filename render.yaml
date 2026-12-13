@@ -19,6 +19,8 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         value: mailto:admin@example.com
+      - key: FIREBASE_PROJECT_ID
+        sync: false
       - key: CRON_TOKEN
         generateValue: true
       - key: CORS_ALLOWED_ORIGINS
@@ -26,6 +28,6 @@ services:
       - key: SESSION_DRIVER
         value: array
       - key: CACHE_STORE
-        value: array
+        value: file   # Firebaseの公開鍵キャッシュ用
       - key: QUEUE_CONNECTION
         value: sync

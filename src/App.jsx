@@ -1,52 +1,136 @@
-import { useEffect, useState } from 'react'
-import { pushSupported, syncTodo } from './push.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { firebaseReady, watchAuth, login, logout } from './firebase.js'
+import * as api from './api.js'
+import { pushSupported, ensureSubscription, currentSubscription } from './push.js'
 import TodoModal from './TodoModal.jsx'
 import { normalizeReminder, offsetLabel } from './reminder.js'
 
-const KEY = 'todos-v1'
+const LEGACY_KEY = 'todos-v1'
+const cacheKey = (uid) => `todos-cache-${uid}`
 
-// 旧形式 {remindAt} → 新形式 {dueAt, reminders[]} に変換
+// 旧形式(端末内データ) → 現行形式
 const normalize = (t) => {
   if (t.reminders) return { ...t, reminders: t.reminders.map(normalizeReminder) }
   if (t.remindAt) return { ...t, dueAt: t.remindAt, reminders: [{ id: t.id, minutes: 0 }] }
   return { ...t, dueAt: null, reminders: [] }
 }
-const load = () => {
-  try { return (JSON.parse(localStorage.getItem(KEY)) || []).map(normalize) } catch { return [] }
-}
+const readJson = (k) => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }
 const fmt = (iso) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
 export default function App() {
-  const [todos, setTodos] = useState(load)
+  const [user, setUser] = useState(undefined) // undefined=確認中 / null=未ログイン
+  useEffect(() => watchAuth(setUser), [])
+
+  if (user === undefined) return <main><p className="hint">読み込み中…</p></main>
+  if (!user) return <Login />
+  return <Todos key={user.uid} user={user} />
+}
+
+function Login() {
+  const [error, setError] = useState('')
+  const go = () => login().catch((e) => setError(`ログインに失敗しました: ${e.code || e.message}`))
+  return (
+    <main className="login">
+      <h1>TODO</h1>
+      <p className="hint">ログインすると、どの端末でも同じタスクとリマインドを使えます。</p>
+      {firebaseReady
+        ? <button onClick={go}>Googleでログイン</button>
+        : <p className="error">Firebase が未設定です</p>}
+      {error && <p className="error">{error}</p>}
+    </main>
+  )
+}
+
+function Todos({ user }) {
+  const [todos, setTodos] = useState(() => (readJson(cacheKey(user.uid)) || []).map(normalize))
   const [modal, setModal] = useState(null) // null | 'new' | todo
   const [filter, setFilter] = useState('all')
   const [error, setError] = useState('')
+  const [notif, setNotif] = useState('off') // on | off | denied | unsupported
+  const [loaded, setLoaded] = useState(false)
+  const busy = useRef(0)
 
-  useEffect(() => { localStorage.setItem(KEY, JSON.stringify(todos)) }, [todos])
+  const fail = (e) => setError(e.message || String(e))
 
-  const sync = (prev, next, opts) =>
-    syncTodo(prev, next, opts).then(() => setError('')).catch((e) => setError(`リマインダー: ${e.message}`))
+  const refresh = useCallback(async () => {
+    if (busy.current) return // 保存中の上書きを避ける
+    try { setTodos(await api.listTodos()); setLoaded(true); setError('') } catch (e) { fail(e) }
+  }, [])
 
-  // モーダルの「保存」はユーザー操作なので通知許可ダイアログを出せる
+  // 初回: 旧データの取り込み → 取得
+  useEffect(() => {
+    (async () => {
+      try {
+        const legacy = (readJson(LEGACY_KEY) || []).map(normalize)
+        if (legacy.length) {
+          await api.importTodos(legacy)
+          localStorage.setItem(`${LEGACY_KEY}-imported`, JSON.stringify(legacy))
+          localStorage.removeItem(LEGACY_KEY)
+        }
+        setTodos(await api.listTodos()); setLoaded(true)
+      } catch (e) { fail(e) }
+    })()
+  }, [])
+
+  // 他の端末の変更を反映: 画面に戻ったとき + 60秒ごと
+  useEffect(() => {
+    const onVis = () => document.visibilityState === 'visible' && refresh()
+    document.addEventListener('visibilitychange', onVis)
+    const t = setInterval(onVis, 60000)
+    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t) }
+  }, [refresh])
+
+  useEffect(() => { if (loaded) localStorage.setItem(cacheKey(user.uid), JSON.stringify(todos)) }, [todos, loaded, user.uid])
+
+  // この端末を通知先として登録(許可済みなら自動)
+  useEffect(() => {
+    (async () => {
+      if (!pushSupported()) return setNotif('unsupported')
+      if (Notification.permission === 'denied') return setNotif('denied')
+      const sub = await currentSubscription()
+      if (sub) { try { await api.putDevice(sub); setNotif('on') } catch (e) { fail(e) } }
+    })()
+  }, [])
+
+  const enableNotif = async () => {
+    try {
+      await api.putDevice(await ensureSubscription())
+      setNotif('on'); setError('')
+    } catch (e) {
+      setNotif(Notification.permission === 'denied' ? 'denied' : 'off'); fail(e)
+    }
+  }
+
+  const mutate = async (optimistic, call) => {
+    optimistic()
+    busy.current++
+    try { await call() } catch (e) { fail(e); busy.current--; return refresh() }
+    busy.current--
+  }
+
   const save = (draft) => {
-    const prev = todos.find((t) => t.id === draft.id) || null
-    setTodos(prev ? todos.map((t) => (t.id === draft.id ? draft : t)) : [draft, ...todos])
     setModal(null)
-    sync(prev, draft, { allowPrompt: true })
+    if (draft.dueAt && draft.reminders.length && notif !== 'on') enableNotif() // ユーザー操作中なので許可ダイアログ可
+    const exists = todos.some((t) => t.id === draft.id)
+    mutate(
+      () => setTodos(exists ? todos.map((t) => (t.id === draft.id ? draft : t)) : [draft, ...todos]),
+      () => api.saveTodo(draft),
+    )
   }
-  const toggle = (id) => {
-    const prev = todos.find((t) => t.id === id)
-    const next = { ...prev, done: !prev.done }
-    setTodos(todos.map((t) => (t.id === id ? next : t)))
-    if (prev.reminders.length) sync(prev, next)
+  const toggle = (t) => {
+    const next = { ...t, done: !t.done }
+    mutate(() => setTodos(todos.map((x) => (x.id === t.id ? next : x))), () => api.saveTodo(next))
   }
-  const remove = (id) => {
-    const prev = todos.find((t) => t.id === id)
-    setTodos(todos.filter((t) => t.id !== id))
-    if (prev.reminders.length) sync(prev, null)
-  }
+  const remove = (id) => mutate(() => setTodos(todos.filter((t) => t.id !== id)), () => api.removeTodo(id))
   const clearDone = () => {
-    todos.filter((t) => t.done && t.reminders.length).forEach((t) => sync(t, null))
-    setTodos(todos.filter((t) => !t.done))
+    const done = todos.filter((t) => t.done)
+    mutate(() => setTodos(todos.filter((t) => !t.done)), () => Promise.all(done.map((t) => api.removeTodo(t.id))))
+  }
+
+  const doLogout = async () => {
+    try { const sub = await currentSubscription(); if (sub) await api.deleteDevice(sub.endpoint) } catch { /* 無視 */ }
+    localStorage.removeItem(cacheKey(user.uid))
+    logout()
   }
 
   const shown = todos.filter((t) => filter === 'all' || (filter === 'done') === t.done)
@@ -55,7 +139,19 @@ export default function App() {
 
   return (
     <main>
-      <h1>TODO</h1>
+      <header className="top">
+        <h1>TODO</h1>
+        <div className="who">
+          <span>{user.displayName || 'ログイン中'}</span>
+          <button className="ghost" onClick={doLogout}>ログアウト</button>
+        </div>
+      </header>
+      <div className="notif">
+        {notif === 'on' && <span>🔔 この端末に通知します</span>}
+        {notif === 'off' && <button className="sub" onClick={enableNotif}>🔔 この端末の通知をオンにする</button>}
+        {notif === 'denied' && <span className="error">通知がブロックされています。端末の設定から許可してください</span>}
+        {notif === 'unsupported' && <span className="hint">この環境は通知に未対応です（iPhoneはホーム画面に追加して開いてください）</span>}
+      </div>
       {error && <p className="error">{error}</p>}
       <nav className="filters">
         {[['all', 'すべて'], ['active', '未完了'], ['done', '完了']].map(([k, l]) => (
@@ -65,7 +161,7 @@ export default function App() {
       <ul>
         {shown.map((t) => (
           <li key={t.id} className={t.done ? 'done' : ''}>
-            <input type="checkbox" checked={t.done} onChange={() => toggle(t.id)} aria-label="完了" />
+            <input type="checkbox" checked={t.done} onChange={() => toggle(t)} aria-label="完了" />
             <span onClick={() => setModal(t)}>
               {t.text}
               {t.dueAt && (
@@ -79,7 +175,7 @@ export default function App() {
             <button className="ghost del" onClick={() => remove(t.id)} aria-label="削除">✕</button>
           </li>
         ))}
-        {shown.length === 0 && <li className="empty">TODOはありません</li>}
+        {shown.length === 0 && <li className="empty">{loaded ? 'TODOはありません' : '読み込み中…'}</li>}
       </ul>
       <footer>
         <span>残り {left} 件</span>
@@ -87,12 +183,7 @@ export default function App() {
       </footer>
       <button className="fab" onClick={() => setModal('new')} aria-label="新規作成">＋</button>
       {modal && (
-        <TodoModal
-          todo={modal === 'new' ? null : modal}
-          pushOk={pushSupported()}
-          onSave={save}
-          onClose={() => setModal(null)}
-        />
+        <TodoModal todo={modal === 'new' ? null : modal} pushOk={pushSupported()} onSave={save} onClose={() => setModal(null)} />
       )}
     </main>
   )

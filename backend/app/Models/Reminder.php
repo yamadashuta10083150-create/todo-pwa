@@ -3,24 +3,20 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Reminder extends Model
 {
-    public $incrementing = false;
-    protected $keyType = 'string';
+    public $timestamps = false;
     protected $guarded = [];
 
     protected function casts(): array
     {
-        return [
-            'subscription' => 'array',
-            'remind_at' => 'datetime',
-            'sent_at' => 'datetime',
-        ];
+        return ['remind_at' => 'datetime', 'sent_at' => 'datetime'];
     }
 
-    public static function hash(string $endpoint): string
+    public function todo(): BelongsTo
     {
-        return hash('sha256', $endpoint);
+        return $this->belongsTo(Todo::class);
     }
 }

@@ -3,8 +3,6 @@
 namespace App\Console\Commands;
 
 use App\Models\Reminder;
-use Illuminate\Console\Attributes\Description;
-use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
@@ -12,11 +10,16 @@ use Minishlink\WebPush\WebPush;
 class SendReminders extends Command
 {
     protected $signature = 'reminders:send';
-    protected $description = '期限が来たリマインダーを Web Push で送信する';
+    protected $description = '期限が来たリマインダーを、持ち主の全端末へ Web Push で送信する';
 
     public function handle(): int
     {
-        $due = Reminder::whereNull('sent_at')->where('remind_at', '<=', now())->limit(200)->get();
+        // 6時間以上前に期限が来て送れなかったものは古い通知なので破棄
+        Reminder::whereNull('sent_at')->where('remind_at', '<', now()->subHours(6))->update(['sent_at' => now()]);
+
+        $due = Reminder::with('todo.user.devices')
+            ->whereNull('sent_at')->where('remind_at', '<=', now())
+            ->orderBy('remind_at')->limit(100)->get();
         if ($due->isEmpty()) {
             $this->info('sent=0');
             return self::SUCCESS;
@@ -28,33 +31,53 @@ class SendReminders extends Command
             'privateKey' => config('services.webpush.private_key'),
         ]]);
 
-        foreach ($due as $r) {
-            $webPush->queueNotification(
-                Subscription::create($r->subscription),
-                json_encode(['title' => 'リマインダー', 'body' => $r->title, 'id' => $r->id]),
-                ['TTL' => 3600],
-            );
-        }
-
-        $byEndpoint = $due->keyBy('endpoint');
         $sent = 0;
-        foreach ($webPush->flush() as $report) {
-            $r = $byEndpoint[$report->getEndpoint()] ?? null;
-            if (! $r) {
-                continue;
+        foreach ($due as $r) {
+            $devices = $r->todo->user->devices->keyBy('endpoint');
+            if ($devices->isEmpty()) {
+                continue; // 端末が登録されるまで保留(6時間まで)
             }
-            // 成功、または購読が無効(期限切れ)なら再送しない
-            if ($report->isSuccess()) {
-                $sent++;
+
+            $payload = json_encode([
+                'title' => $r->todo->text,
+                'body' => $this->body($r),
+                'id' => $r->todo_id,
+            ], JSON_UNESCAPED_UNICODE);
+            foreach ($devices as $d) {
+                $webPush->queueNotification(Subscription::create($d->subscription), $payload, ['TTL' => 3600]);
+            }
+
+            $ok = false;
+            foreach ($webPush->flush() as $report) {
+                if ($report->isSuccess()) {
+                    $ok = true;
+                } elseif ($report->isSubscriptionExpired()) {
+                    $devices[$report->getEndpoint()]?->delete();
+                } else {
+                    $this->warn("failed todo={$r->todo_id}: {$report->getReason()}");
+                }
+            }
+            if ($ok) {
                 $r->update(['sent_at' => now()]);
-            } elseif ($report->isSubscriptionExpired()) {
-                $r->delete();
-            } else {
-                $this->warn("failed {$r->id}: {$report->getReason()}");
+                $sent++;
             }
         }
 
         $this->info("sent=$sent");
         return self::SUCCESS;
+    }
+
+    private function body(Reminder $r): string
+    {
+        $due = $r->todo->due_at->copy()->timezone(config('app.display_timezone', 'Asia/Tokyo'))->format('n/j H:i');
+        $m = $r->minutes;
+        $label = match (true) {
+            $m === 0 => '期日です',
+            $m % 1440 === 0 => ($m / 1440).'日前',
+            $m % 60 === 0 => ($m / 60).'時間前',
+            default => $m.'分前',
+        };
+
+        return $m === 0 ? "期日 {$due}" : "期日 {$due}（{$label}）";
     }
 }
