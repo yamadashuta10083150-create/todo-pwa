@@ -12,6 +12,7 @@ class TodoController extends Controller
 {
     private const RULES = [
         'text' => ['required', 'string', 'max:200'],
+        'parent_id' => ['nullable', 'string', 'regex:/^[A-Za-z0-9-]{1,64}$/'],
         'done' => ['boolean'],
         'due_at' => ['nullable', 'date'],
         'reminders' => ['array', 'max:5'],
@@ -79,8 +80,20 @@ class TodoController extends Controller
             return null;
         }
 
+        // 親は同じユーザーの最上位タスクのみ。子を持つタスクは子になれない(1階層)
+        $parentId = $data['parent_id'] ?? null;
+        if ($parentId !== null) {
+            $parent = Todo::where('id', $parentId)->where('user_id', $user->id)->first();
+            abort_if(
+                ! $parent || $parent->parent_id !== null || $parentId === $id || Todo::where('parent_id', $id)->exists(),
+                422,
+                'invalid parent'
+            );
+        }
+
         $todo = Todo::updateOrCreate(['id' => $id], [
             'user_id' => $user->id,
+            'parent_id' => $parentId,
             'text' => $data['text'],
             'done' => $data['done'] ?? false,
             'due_at' => $data['due_at'] ?? null,
@@ -101,6 +114,7 @@ class TodoController extends Controller
         return [
             'id' => $t->id,
             'text' => $t->text,
+            'parent_id' => $t->parent_id,
             'done' => $t->done,
             'due_at' => $t->due_at?->toIso8601String(),
             'reminders' => $t->reminder_offsets ?? [],

@@ -79,6 +79,25 @@ class ApiTest extends TestCase
         $this->assertSame(0, Todo::count());
     }
 
+    public function test_parent_child_rules(): void
+    {
+        $this->as('u1')->putJson('/api/todos/p', ['text' => '買い物'])->assertOk()->assertJsonPath('parent_id', null);
+        $this->as('u1')->putJson('/api/todos/c1', ['text' => '牛乳', 'parent_id' => 'p'])->assertOk()->assertJsonPath('parent_id', 'p');
+        $this->as('u1')->getJson('/api/todos')->assertJsonCount(2);
+
+        // 孫・自分自身・子持ちが子になる・他人の親・存在しない親は不可
+        $this->as('u1')->putJson('/api/todos/g', ['text' => 'x', 'parent_id' => 'c1'])->assertStatus(422);
+        $this->as('u1')->putJson('/api/todos/p', ['text' => '買い物', 'parent_id' => 'p'])->assertStatus(422);
+        $this->as('u1')->putJson('/api/todos/q', ['text' => 'q'])->assertOk();
+        $this->as('u1')->putJson('/api/todos/p', ['text' => '買い物', 'parent_id' => 'q'])->assertStatus(422);
+        $this->as('u2', 'Bob')->putJson('/api/todos/b', ['text' => 'b', 'parent_id' => 'p'])->assertStatus(422);
+        $this->as('u1')->putJson('/api/todos/z', ['text' => 'z', 'parent_id' => 'nope'])->assertStatus(422);
+
+        // 親を消すと子も消える
+        $this->as('u1')->deleteJson('/api/todos/p')->assertOk();
+        $this->assertNull(Todo::find('c1'));
+    }
+
     public function test_validation_limits(): void
     {
         $due = now()->addDays(2)->toIso8601String();

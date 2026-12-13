@@ -2,11 +2,18 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { firebaseReady, watchAuth, login, logout } from './firebase.js'
 import * as api from './api.js'
+import { PREVIEW } from './api.js'
 import { pushSupported, ensureSubscription, currentSubscription } from './push.js'
 import TodoModal from './TodoModal.jsx'
 import ReminderSheet from './ReminderSheet.jsx'
 import { normalizeReminder, offsetLabel } from './reminder.js'
 import { PERSIST_KEY } from './queryClient.js'
+import { Bell, BellOff, CalendarDays, LogOut, Pencil, Plus, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/utils'
 
 const LEGACY_KEY = 'todos-v1'
 
@@ -21,9 +28,12 @@ const fmt = (iso) => new Date(iso).toLocaleString('ja-JP', { month: 'numeric', d
 
 export default function App() {
   const [user, setUser] = useState(undefined) // undefined=確認中 / null=未ログイン
-  useEffect(() => watchAuth(setUser), [])
+  useEffect(() => {
+    if (PREVIEW) { setUser({ uid: 'preview', displayName: 'プレビュー' }); return }
+    return watchAuth(setUser)
+  }, [])
 
-  if (user === undefined) return <main><p className="hint">読み込み中…</p></main>
+  if (user === undefined) return <main className="p-6 text-center text-sm text-muted-foreground">読み込み中…</main>
   if (!user) return <Login />
   return <Todos key={user.uid} user={user} />
 }
@@ -32,13 +42,13 @@ function Login() {
   const [error, setError] = useState('')
   const go = () => login().catch((e) => setError(`ログインに失敗しました: ${e.code || e.message}`))
   return (
-    <main className="login">
-      <h1>TODO</h1>
-      <p className="hint">ログインすると、どの端末でも同じタスクとリマインドを使えます。</p>
+    <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
+      <h1 className="text-3xl font-bold text-primary">TODO</h1>
+      <p className="text-sm text-muted-foreground">ログインすると、どの端末でも同じタスクとリマインドを使えます。</p>
       {firebaseReady
-        ? <button onClick={go}>Googleでログイン</button>
-        : <p className="error">Firebase が未設定です</p>}
-      {error && <p className="error">{error}</p>}
+        ? <Button size="lg" onClick={go}>Googleでログイン</Button>
+        : <p className="text-sm text-destructive">Firebase が未設定です</p>}
+      {error && <p className="text-sm text-destructive">{error}</p>}
     </main>
   )
 }
@@ -59,6 +69,8 @@ export function Todos({ user }) {
   const key = ['todos', user.uid]
   const [modal, setModal] = useState(null) // null | 'new' | todo
   const [filter, setFilter] = useState('all')
+  const [adding, setAdding] = useState(null) // 子を追加中の親ID
+  const [childText, setChildText] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [notif, setNotif] = useState('off') // on | off | denied | unsupported
@@ -97,11 +109,11 @@ export function Todos({ user }) {
   })
   const removeM = useMutation({
     mutationFn: (id) => api.removeTodo(id),
-    ...optimistic((old, id) => old.filter((t) => t.id !== id)),
+    ...optimistic((old, id) => old.filter((t) => t.id !== id && t.parentId !== id)),
   })
   const clearDoneM = useMutation({
     mutationFn: (ids) => Promise.all(ids.map((id) => api.removeTodo(id))),
-    ...optimistic((old, ids) => old.filter((t) => !ids.includes(t.id))),
+    ...optimistic((old, ids) => old.filter((t) => !ids.includes(t.id) && !ids.includes(t.parentId))),
   })
   const actionM = useMutation({
     mutationFn: ({ id, action }) => api.todoAction(id, action),
@@ -148,7 +160,22 @@ export function Todos({ user }) {
     if (draft.dueAt && draft.reminders.length && notif !== 'on') enableNotif() // ユーザー操作中なので許可ダイアログ可
     saveM.mutate(draft)
   }
-  const toggle = (t) => saveM.mutate({ ...t, done: !t.done })
+  const addChild = (e, parentId) => {
+    e.preventDefault()
+    const text = childText.trim()
+    if (!text) return
+    saveM.mutate({ id: crypto.randomUUID(), text, parentId, done: false, dueAt: null, reminders: [] })
+    setChildText('') // 続けて入力できるよう開いたままにする
+  }
+  // 子の完了に親を連動: 子が全部完了→親も完了 / 完了済みの親の子を外す→親も未完了に戻す
+  const toggle = (t) => {
+    const done = !t.done
+    saveM.mutate({ ...t, done })
+    const parent = t.parentId && todos.find((p) => p.id === t.parentId)
+    if (!parent) return
+    const allDone = todos.filter((c) => c.parentId === parent.id).every((c) => (c.id === t.id ? done : c.done))
+    if (allDone !== parent.done) saveM.mutate({ ...parent, done: allDone })
+  }
   const remove = (id) => removeM.mutate(id)
   const clearDone = () => clearDoneM.mutate(todos.filter((t) => t.done).map((t) => t.id))
   const sheetAction = (action) => { actionM.mutate({ id: remindId, action }); setRemindId(null) }
@@ -161,62 +188,108 @@ export function Todos({ user }) {
     logout()
   }
 
-  const shown = todos.filter((t) => filter === 'all' || (filter === 'done') === t.done)
+  // 親子ツリー: 最上位(親が無い/見つからない)を新しい順、子は作成順に並べる
+  const ids = new Set(todos.map((t) => t.id))
+  const kids = (id) => todos.filter((t) => t.parentId === id).reverse()
+  const matches = (t) => filter === 'all' || (filter === 'done') === t.done
+  const rows = []
+  for (const t of todos) {
+    if (t.parentId && ids.has(t.parentId)) continue
+    const ch = kids(t.id)
+    const shownKids = ch.filter(matches)
+    if (!matches(t) && shownKids.length === 0) continue
+    rows.push({ t, child: false, ch })
+    shownKids.forEach((c) => rows.push({ t: c, child: true }))
+    if (filter !== 'done') rows.push({ add: t.id })
+  }
   const left = todos.filter((t) => !t.done).length
+  const parents = todos.filter((t) => !t.parentId && (modal === 'new' || !modal?.id || !todos.some((x) => x.parentId === modal.id)))
+    .filter((t) => t.id !== modal?.id)
   const now = Date.now()
   const shownError = error || (query.error && !query.data ? query.error.message : '')
 
   return (
-    <main>
-      <header className="top">
-        <h1>TODO</h1>
-        <div className="who">
+    <main className="mx-auto max-w-xl px-4 pt-5 pb-28">
+      <header className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold text-primary">TODO</h1>
+        <div className="flex items-center gap-1 text-sm text-muted-foreground">
           <span>{user.displayName || 'ログイン中'}</span>
-          <button className="ghost" onClick={doLogout}>ログアウト</button>
+          <Button variant="ghost" size="sm" onClick={doLogout}><LogOut />ログアウト</Button>
         </div>
       </header>
-      <div className="notif">
-        {notif === 'on' && <span>🔔 この端末に通知します</span>}
-        {notif === 'off' && <button className="sub" onClick={enableNotif}>🔔 この端末の通知をオンにする</button>}
-        {notif === 'denied' && <span className="error">通知がブロックされています。端末の設定から許可してください</span>}
-        {notif === 'unsupported' && <span className="hint">この環境は通知に未対応です（iPhoneはホーム画面に追加して開いてください）</span>}
+      <div className="my-2 text-sm">
+        {notif === 'on' && <span className="flex items-center gap-1 text-primary"><Bell className="size-4" />この端末に通知します</span>}
+        {notif === 'off' && <Button variant="outline" size="sm" onClick={enableNotif}><Bell />この端末の通知をオンにする</Button>}
+        {notif === 'denied' && <span className="flex items-center gap-1 text-destructive"><BellOff className="size-4" />通知がブロックされています。端末の設定から許可してください</span>}
+        {notif === 'unsupported' && <span className="text-xs text-muted-foreground">この環境は通知に未対応です（iPhoneはホーム画面に追加して開いてください）</span>}
       </div>
-      {shownError && <p className="error">{shownError}</p>}
-      {info && <p className="info">{info}</p>}
-      <nav className="filters">
+      {shownError && <p className="my-2 text-sm text-destructive">{shownError}</p>}
+      {info && <p className="my-2 text-sm text-success">{info}</p>}
+      <nav className="my-3 flex gap-1.5">
         {[['all', 'すべて'], ['active', '未完了'], ['done', '完了']].map(([k, l]) => (
-          <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>
+          <Button key={k} size="sm" variant={filter === k ? 'default' : 'secondary'} className="rounded-full" onClick={() => setFilter(k)}>{l}</Button>
         ))}
       </nav>
-      <ul>
-        {shown.map((t) => (
-          <li key={t.id} className={t.done ? 'done' : ''}>
-            <input type="checkbox" checked={t.done} onChange={() => toggle(t)} aria-label="完了" />
-            <span onClick={() => setModal(t)}>
-              {t.text}
+      <ul className="grid gap-2">
+        {rows.map(({ t, child, ch, add }) => add ? (
+          <li key={`add-${add}`} className="ml-6 flex items-center">
+            {adding === add ? (
+              <form className="flex flex-1 gap-1.5" onSubmit={(e) => addChild(e, add)}>
+                <Input autoFocus value={childText} maxLength={200} placeholder="子タスク名" aria-label="子タスク名"
+                  onChange={(e) => setChildText(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setAdding(null)} />
+                <Button type="submit" disabled={!childText.trim()}>追加</Button>
+                <Button type="button" variant="ghost" onClick={() => setAdding(null)}>閉じる</Button>
+              </form>
+            ) : (
+              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => { setAdding(add); setChildText('') }}>
+                <Plus />子タスクを追加
+              </Button>
+            )}
+          </li>
+        ) : (
+          <li key={t.id} data-child={child ? "true" : undefined} className={cn(
+            'flex items-center gap-3 rounded-xl border bg-card px-3 py-2.5 shadow-xs',
+            child && 'ml-6 border-l-4 border-l-primary/30 bg-muted/50',
+            t.done && 'text-muted-foreground',
+          )}>
+            <Checkbox checked={t.done} onCheckedChange={() => toggle(t)} aria-label="完了"
+              className="size-[22px] border-success data-[state=checked]:border-success data-[state=checked]:bg-success data-[state=checked]:text-white" />
+            <div className="min-w-0 flex-1 cursor-pointer break-all" onClick={() => setModal(t)}>
+              <span className={cn(t.done && 'line-through')}>{t.text}</span>
+              {ch && ch.length > 0 && (
+                <Badge variant="secondary" className="ml-2 align-middle">{ch.filter((c) => c.done).length}/{ch.length} 完了</Badge>
+              )}
               {t.dueAt && (
-                <small className={`due ${!t.done && new Date(t.dueAt) < now ? 'over' : ''}`}>📅 {fmt(t.dueAt)}</small>
+                <small className={cn('mt-0.5 flex items-center gap-1 text-xs text-muted-foreground', !t.done && new Date(t.dueAt) < now && 'text-destructive')}>
+                  <CalendarDays className="size-3.5" />{fmt(t.dueAt)}
+                </small>
               )}
               {t.dueAt && t.reminders.length > 0 && (
-                <small className="bell">🔔 {[...t.reminders].sort((a, b) => a.minutes - b.minutes).map((r) => offsetLabel(r.minutes)).join(' / ')}</small>
+                <small className="mt-0.5 flex items-center gap-1 text-xs text-primary">
+                  <Bell className="size-3.5" />{[...t.reminders].sort((a, b) => a.minutes - b.minutes).map((r) => offsetLabel(r.minutes)).join(' / ')}
+                </small>
               )}
-            </span>
-            <button className="ghost" onClick={() => setModal(t)} aria-label="編集">✎</button>
-            <button className="ghost del" onClick={() => remove(t.id)} aria-label="削除">✕</button>
+            </div>
+            <Button variant="ghost" size="icon" className="text-blue-600 hover:bg-blue-50 hover:text-blue-700" onClick={() => setModal(t)} aria-label="編集"><Pencil /></Button>
+            <Button variant="ghost" size="icon" className="text-red-500 hover:bg-red-50 hover:text-red-600" onClick={() => remove(t.id)} aria-label="削除"><X /></Button>
           </li>
         ))}
-        {shown.length === 0 && <li className="empty">{query.isPending ? '読み込み中…' : 'TODOはありません'}</li>}
+        {rows.length === 0 && (
+          <li className="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground">
+            {query.isPending ? '読み込み中…' : 'TODOはありません'}
+          </li>
+        )}
       </ul>
-      <footer>
+      <footer className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
         <span>残り {left} 件</span>
-        {todos.some((t) => t.done) && <button className="ghost" onClick={clearDone}>完了を削除</button>}
+        {todos.some((t) => t.done) && <Button variant="ghost" size="sm" onClick={clearDone}>完了を削除</Button>}
       </footer>
-      <button className="fab" onClick={() => setModal('new')} aria-label="新規作成">＋</button>
+      <Button size="icon" className="fixed right-5 bottom-5 size-14 rounded-full shadow-lg [&_svg]:size-7" onClick={() => setModal('new')} aria-label="新規作成"><Plus /></Button>
       {remindTodo && !modal && (
         <ReminderSheet todo={remindTodo} onAction={sheetAction} onClose={() => setRemindId(null)} />
       )}
       {modal && (
-        <TodoModal todo={modal === 'new' ? null : modal} pushOk={pushSupported()} onSave={save} onClose={() => setModal(null)} />
+        <TodoModal todo={modal === 'new' ? null : modal} parents={parents} pushOk={pushSupported()} onSave={save} onClose={() => setModal(null)} />
       )}
     </main>
   )

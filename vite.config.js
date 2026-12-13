@@ -1,10 +1,13 @@
 ﻿import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import path from 'node:path'
+import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   base: './',
-  plugins: [
+  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
+  plugins: [tailwindcss(), 
     react(),
     VitePWA({
       registerType: 'autoUpdate',
