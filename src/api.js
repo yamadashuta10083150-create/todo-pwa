@@ -32,7 +32,8 @@ const fromServer = (s) => ({
 
 export const listTodos = async () => (await req('GET', '/todos')).map(fromServer)
 export const saveTodo = async (t) => fromServer(await req('PUT', `/todos/${t.id}`, toServer(t)))
-export const removeTodo = (id) => req('DELETE', `/todos/${id}`)
+export const todoAction = async (id, action) => fromServer(await req('POST', `/todos/${id}/action`, { action }))
+export const removeTodo =(id) => req('DELETE', `/todos/${id}`)
 export const importTodos = (todos) => req('POST', '/todos/import', { todos: todos.map((t) => ({ id: t.id, ...toServer(t) })) })
 export const putDevice = (subscription) => req('PUT', '/devices', { subscription })
 export const deleteDevice = (endpoint) => req('DELETE', `/devices?endpoint=${encodeURIComponent(endpoint)}`)

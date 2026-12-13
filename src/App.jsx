@@ -3,6 +3,7 @@ import { firebaseReady, watchAuth, login, logout } from './firebase.js'
 import * as api from './api.js'
 import { pushSupported, ensureSubscription, currentSubscription } from './push.js'
 import TodoModal from './TodoModal.jsx'
+import ReminderSheet from './ReminderSheet.jsx'
 import { normalizeReminder, offsetLabel } from './reminder.js'
 
 const LEGACY_KEY = 'todos-v1'
@@ -48,6 +49,8 @@ function Todos({ user }) {
   const [error, setError] = useState('')
   const [notif, setNotif] = useState('off') // on | off | denied | unsupported
   const [loaded, setLoaded] = useState(false)
+  const [remindId, setRemindId] = useState(() => new URLSearchParams(location.search).get('remind'))
+  const [info, setInfo] = useState('')
   const busy = useRef(0)
 
   const fail = (e) => setError(e.message || String(e))
@@ -78,6 +81,17 @@ function Todos({ user }) {
     document.addEventListener('visibilitychange', onVis)
     const t = setInterval(onVis, 60000)
     return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t) }
+  }, [refresh])
+
+  // 通知から開いたとき: URLの ?remind= を消し、SWからのメッセージ(操作画面を開く/再取得)を受ける
+  useEffect(() => {
+    if (location.search.includes('remind=')) history.replaceState(null, '', location.pathname)
+    const onMsg = (e) => {
+      if (e.data?.type === 'open-reminder') setRemindId(e.data.id)
+      if (e.data?.type === 'refresh') refresh()
+    }
+    navigator.serviceWorker?.addEventListener('message', onMsg)
+    return () => navigator.serviceWorker?.removeEventListener('message', onMsg)
   }, [refresh])
 
   useEffect(() => { if (loaded) localStorage.setItem(cacheKey(user.uid), JSON.stringify(todos)) }, [todos, loaded, user.uid])
@@ -127,6 +141,18 @@ function Todos({ user }) {
     mutate(() => setTodos(todos.filter((t) => !t.done)), () => Promise.all(done.map((t) => api.removeTodo(t.id))))
   }
 
+  const sheetAction = async (action) => {
+    const id = remindId
+    setRemindId(null)
+    try {
+      const t = await api.todoAction(id, action)
+      setTodos((prev) => prev.map((x) => (x.id === t.id ? t : x)))
+      setInfo({ done: '完了にしました', snooze5: '5分後に再通知します', snooze60: '1時間後に再通知します', tomorrow: '明日の朝9時に再通知します' }[action])
+      setTimeout(() => setInfo(''), 3000)
+    } catch (e) { fail(e) }
+  }
+  const remindTodo = todos.find((t) => t.id === remindId && !t.done)
+
   const doLogout = async () => {
     try { const sub = await currentSubscription(); if (sub) await api.deleteDevice(sub.endpoint) } catch { /* 無視 */ }
     localStorage.removeItem(cacheKey(user.uid))
@@ -153,6 +179,7 @@ function Todos({ user }) {
         {notif === 'unsupported' && <span className="hint">この環境は通知に未対応です（iPhoneはホーム画面に追加して開いてください）</span>}
       </div>
       {error && <p className="error">{error}</p>}
+      {info && <p className="info">{info}</p>}
       <nav className="filters">
         {[['all', 'すべて'], ['active', '未完了'], ['done', '完了']].map(([k, l]) => (
           <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>
@@ -182,6 +209,9 @@ function Todos({ user }) {
         {todos.some((t) => t.done) && <button className="ghost" onClick={clearDone}>完了を削除</button>}
       </footer>
       <button className="fab" onClick={() => setModal('new')} aria-label="新規作成">＋</button>
+      {remindTodo && !modal && (
+        <ReminderSheet todo={remindTodo} onAction={sheetAction} onClose={() => setRemindId(null)} />
+      )}
       {modal && (
         <TodoModal todo={modal === 'new' ? null : modal} pushOk={pushSupported()} onSave={save} onClose={() => setModal(null)} />
       )}

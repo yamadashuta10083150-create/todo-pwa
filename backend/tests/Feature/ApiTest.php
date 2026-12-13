@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Device;
 use App\Models\Reminder;
+use App\Models\Snooze;
 use App\Models\Todo;
 use App\Models\User;
 use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -137,5 +139,75 @@ class ApiTest extends TestCase
         $this->artisan('reminders:send')->assertSuccessful();
         $this->assertNull($fresh->fresh()->sent_at);    // 端末なし → 保留
         $this->assertNotNull($stale->fresh()->sent_at); // 古すぎる → 破棄
+    }
+
+    private function makeTodo(string $uid = 'u1', array $extra = []): Todo
+    {
+        $user = User::firstOrCreate(['firebase_uid' => $uid], ['name' => $uid]);
+
+        return Todo::create(array_merge(['id' => 't1', 'user_id' => $user->id, 'text' => 'x',
+            'due_at' => now()->addDays(3), 'reminder_offsets' => [60]], $extra));
+    }
+
+    public function test_notify_action_requires_valid_signature(): void
+    {
+        $this->makeTodo();
+        $exp = time() + 600;
+        $good = Todo::sign('t1', 'snooze5', $exp);
+
+        $this->postJson('/api/notify-action', ['todo' => 't1', 'action' => 'snooze5', 'exp' => $exp, 'sig' => 'bad'])->assertStatus(403);
+        // 別アクション用の署名は使い回せない
+        $this->postJson('/api/notify-action', ['todo' => 't1', 'action' => 'done', 'exp' => $exp, 'sig' => $good])->assertStatus(403);
+        // 期限切れ
+        $old = time() - 10;
+        $this->postJson('/api/notify-action', ['todo' => 't1', 'action' => 'snooze5', 'exp' => $old, 'sig' => Todo::sign('t1', 'snooze5', $old)])->assertStatus(403);
+        $this->assertFalse(Todo::find('t1')->done);
+        $this->assertSame(0, Snooze::count());
+
+        $this->postJson('/api/notify-action', ['todo' => 't1', 'action' => 'snooze5', 'exp' => $exp, 'sig' => $good])->assertOk();
+        $this->assertSame(1, Snooze::count());
+    }
+
+    public function test_actions_done_snooze_and_tomorrow(): void
+    {
+        Carbon::setTestNow('2026-12-13 12:00:00'); // UTC = JST 21:00
+        $todo = $this->makeTodo();
+        $todo->rebuildReminders();
+        $this->assertSame(1, Reminder::count());
+
+        $todo->applyAction('snooze60');
+        $this->assertTrue(Snooze::first()->remind_at->equalTo(Carbon::parse('2026-12-13 13:00:00')));
+
+        $todo->applyAction('snooze5'); // 上書きされ1件のまま
+        $this->assertSame(1, Snooze::count());
+        $this->assertTrue(Snooze::first()->remind_at->equalTo(Carbon::parse('2026-12-13 12:05:00')));
+
+        $todo->applyAction('tomorrow'); // 翌日 JST 9:00 = UTC 00:00
+        $this->assertTrue(Snooze::first()->remind_at->equalTo(Carbon::parse('2026-12-14 00:00:00')));
+
+        $todo->applyAction('done');
+        $this->assertTrue($todo->fresh()->done);
+        $this->assertSame(0, Reminder::count());
+        $this->assertSame(0, Snooze::count());
+        Carbon::setTestNow();
+    }
+
+    public function test_authed_action_endpoint_is_scoped_to_owner(): void
+    {
+        $this->makeTodo('u1');
+        $this->as('u2', 'Bob')->postJson('/api/todos/t1/action', ['action' => 'done'])->assertStatus(404);
+        $this->as('u1')->postJson('/api/todos/t1/action', ['action' => 'nope'])->assertStatus(422);
+        $this->as('u1')->postJson('/api/todos/t1/action', ['action' => 'done'])->assertOk()->assertJsonPath('done', true);
+    }
+
+    public function test_due_snooze_is_held_without_devices_and_done_todo_not_sent(): void
+    {
+        $keys = \Minishlink\WebPush\VAPID::createVapidKeys();
+        config(['services.webpush.public_key' => $keys['publicKey'], 'services.webpush.private_key' => $keys['privateKey']]);
+        $todo = $this->makeTodo();
+        Snooze::create(['todo_id' => 't1', 'remind_at' => now()->subMinute()]);
+
+        $this->artisan('reminders:send')->assertSuccessful();
+        $this->assertNull(Snooze::first()->sent_at); // 端末なし → 保留
     }
 }

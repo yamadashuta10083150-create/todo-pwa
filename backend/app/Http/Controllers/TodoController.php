@@ -55,6 +55,16 @@ class TodoController extends Controller
         return response()->json(['imported' => $n]);
     }
 
+    /** アプリ内の通知シートからの操作 (done / snooze5 / snooze60 / tomorrow) */
+    public function action(Request $request, string $id): JsonResponse
+    {
+        $data = $request->validate(['action' => ['required', 'in:'.implode(',', Todo::ACTIONS)]]);
+        $todo = Todo::where('id', $id)->where('user_id', $request->user()->id)->firstOrFail();
+        $todo->applyAction($data['action']);
+
+        return response()->json($this->out($todo->fresh()));
+    }
+
     public function destroy(Request $request, string $id): JsonResponse
     {
         Todo::where('id', $id)->where('user_id', $request->user()->id)->delete();

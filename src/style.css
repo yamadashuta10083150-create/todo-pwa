@@ -68,3 +68,7 @@ main { padding-bottom: 100px; }
 .notif { margin: 4px 0 8px; font-size: 13px; color: #4f46e5; }
 .login { text-align: center; padding-top: 18vh; }
 .login p { margin: 12px 0 20px; }
+
+/* --- v5: reminder sheet --- */
+.sheetbtns { display: grid; gap: 8px; }
+.info { color: #34c759; font-size: 14px; margin: 8px 0 0; }
