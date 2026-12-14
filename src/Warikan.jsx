@@ -5,6 +5,7 @@ import * as api from './api.js'
 import ExpenseModal from './ExpenseModal.jsx'
 import SettleDateDialog from './SettleDateDialog.jsx'
 import Loading from '@/components/Loading'
+import { useViewState } from './viewState.js'
 import { InviteDialog, JoinByInviteDialog } from './InviteDialogs.jsx'
 import { balances, settle, total, yen } from './warikan.js'
 import { Badge } from '@/components/ui/badge'
@@ -19,19 +20,23 @@ const fmtDate = (s) => new Date(`${s}T00:00:00`).toLocaleDateString('ja-JP', { m
 export default function Warikan({ user, openId, onOpened, onJoinCode }) {
   const qc = useQueryClient()
   const key = ['events', user.uid]
-  const [selId, setSelId] = useState(null)
+  const [selId, setSelId] = useViewState('warikan-event')
   const [error, setError] = useState('')
-  const [inviting, setInviting] = useState(false)
-  const [joining, setJoining] = useState(false)
-  const [dating, setDating] = useState(false)
+  const [inviting, setInviting] = useViewState('warikan-inviting', false)
+  const [joining, setJoining] = useViewState('warikan-joining', false)
+  const [dating, setDating] = useViewState('warikan-dating', false)
   const [info, setInfo] = useState('')
-  const [creating, setCreating] = useState(false)
-  const [expense, setExpense] = useState(null) // null | 'new' | expense
-  const [rule, setRule] = useState(null) // 定期支出: null | 'new' | rule
+  const [creating, setCreating] = useViewState('warikan-creating', false)
+  const [expenseId, setExpenseId] = useViewState('warikan-expense') // null | 'new' | 編集中のID
+  const [ruleId, setRuleId] = useViewState('warikan-rule') // 定期支出: null | 'new' | 編集中のID
+  const setExpense = (x) => setExpenseId(x === null || x === 'new' ? x : x.id)
+  const setRule = (r) => setRuleId(r === null || r === 'new' ? r : r.id)
 
   const query = useQuery({ queryKey: key, queryFn: api.listEvents, refetchInterval: 60_000, refetchOnWindowFocus: true })
   const events = query.data ?? []
   const ev = events.find((e) => e.id === selId)
+  const expense = expenseId === 'new' ? 'new' : ev?.expenses.find((x) => x.id === expenseId) ?? null
+  const rule = ruleId === 'new' ? 'new' : ev?.recurring.find((r) => r.id === ruleId) ?? null
 
   // 招待リンクで参加した直後は、そのイベントを開く
   useEffect(() => { if (openId) { setSelId(openId); onOpened?.() } }, [openId, onOpened])
@@ -66,6 +71,9 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
   })
 
   const shownError = error || (query.error && !query.data ? query.error.message : '')
+
+  // 開いていたイベントを読み込み中は、一覧を一瞬見せない
+  if (selId && query.isPending) return <Loading className="py-20" />
 
   // ---- イベント一覧
   if (!ev) {

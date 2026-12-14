@@ -9,6 +9,7 @@ import ReminderSheet from './ReminderSheet.jsx'
 import { normalizeReminder, offsetLabel } from './reminder.js'
 import { PERSIST_KEY } from './queryClient.js'
 import Loading from '@/components/Loading'
+import { useViewState, useScrollRestore } from './viewState.js'
 import { Bell, BellOff, CalendarDays, ListTodo, LogOut, Pencil, Plus, Wallet, X } from 'lucide-react'
 import Warikan from './Warikan.jsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -52,7 +53,9 @@ function Shell({ user }) {
     if (c) { sessionStorage.setItem(JOIN_KEY, c); history.replaceState(null, '', location.pathname) }
     return c || sessionStorage.getItem(JOIN_KEY)
   })
-  const [tab, setTab] = useState(joinCode ? 'warikan' : 'todo')
+  const [tab, setTab] = useViewState('tab', 'todo')
+  useEffect(() => { if (joinCode) setTab('warikan') }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useScrollRestore()
   // 精算の通知から開いたとき(?event=ID)
   const [openId, setOpenId] = useState(() => {
     const id = new URLSearchParams(location.search).get('event')
@@ -75,6 +78,7 @@ function Shell({ user }) {
     try { const sub = await currentSubscription(); if (sub) await api.deleteDevice(sub.endpoint) } catch { /* 無視 */ }
     qc.clear()
     localStorage.removeItem(PERSIST_KEY)
+    sessionStorage.clear()
     logout()
   }
 
@@ -162,14 +166,16 @@ async function fetchTodos() {
 export function Todos({ user, onLogout }) {
   const qc = useQueryClient()
   const key = ['todos', user.uid]
-  const [modal, setModal] = useState(null) // null | 'new' | todo
-  const [filter, setFilter] = useState('all')
-  const [adding, setAdding] = useState(null) // 子を追加中の親ID
+  const [modalId, setModalId] = useViewState('todo-modal') // null | 'new' | 編集中のID
+  const setModal = (t) => setModalId(t === null || t === 'new' ? t : t.id)
+  const [filter, setFilter] = useViewState('todo-filter', 'all')
+  const [adding, setAdding] = useViewState('todo-adding') // 子を追加中の親ID
   const [childText, setChildText] = useState('')
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [notif, setNotif] = useState('off') // on | off | denied | unsupported
-  const [remindId, setRemindId] = useState(() => new URLSearchParams(location.search).get('remind'))
+  const [remindId, setRemindId] = useViewState('todo-remind')
+  useEffect(() => { const id = new URLSearchParams(location.search).get('remind'); if (id) setRemindId(id) }, [setRemindId])
 
   // 一覧: 画面に戻ったとき + 60秒ごとに他の端末の変更を取り込む
   const query = useQuery({
@@ -179,6 +185,7 @@ export function Todos({ user, onLogout }) {
     refetchOnWindowFocus: true,
   })
   const todos = query.data ?? []
+  const modal = modalId === 'new' ? 'new' : todos.find((t) => t.id === modalId) ?? null
 
   // 楽観的更新 + 失敗時は巻き戻し + 最後の1件が終わったらサーバーの状態で確定
   const optimistic = (update) => ({

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -113,5 +113,22 @@ describe('精算', () => {
     await userEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(api.saveSettleDate).toHaveBeenCalledWith('e1', { type: 'monthly', day: 25 })
     expect(await screen.findByText(/毎月25日/)).toBeInTheDocument()
+  })
+})
+
+describe('再読み込み', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('開いていたイベントに戻り、一覧へ戻れば忘れる', async () => {
+    api.listEvents.mockResolvedValue([event()])
+    setup()
+    await userEvent.click(await screen.findByRole('button', { name: /箱根旅行/ }))
+    cleanup()
+    setup() // 画面を作り直す
+    await userEvent.click(await screen.findByRole('button', { name: 'イベント一覧へ戻る' }))
+    cleanup()
+    setup()
+    expect(await screen.findByRole('button', { name: /箱根旅行/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'イベント一覧へ戻る' })).not.toBeInTheDocument()
   })
 })
