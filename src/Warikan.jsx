@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, Plus, Repeat, Share2, Trash2, Users, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Plus, QrCode, Repeat, Share2, Trash2, Users, X } from 'lucide-react'
 import * as api from './api.js'
 import ExpenseModal from './ExpenseModal.jsx'
+import { InviteDialog, JoinByInviteDialog } from './InviteDialogs.jsx'
 import { balances, settle, total, yen } from './warikan.js'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,15 +12,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { sheetClass } from '@/lib/sheet'
 import { cn } from '@/lib/utils'
 
-export const inviteUrl = (code) => `${location.origin}${location.pathname}?join=${code}`
 const fmtDate = (s) => new Date(`${s}T00:00:00`).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })
 
-export default function Warikan({ user, openId, onOpened }) {
+export default function Warikan({ user, openId, onOpened, onJoinCode }) {
   const qc = useQueryClient()
   const key = ['events', user.uid]
   const [selId, setSelId] = useState(null)
   const [error, setError] = useState('')
-  const [info, setInfo] = useState('')
+  const [inviting, setInviting] = useState(false)
+  const [joining, setJoining] = useState(false)
   const [creating, setCreating] = useState(false)
   const [expense, setExpense] = useState(null) // null | 'new' | expense
   const [rule, setRule] = useState(null) // 定期支出: null | 'new' | rule
@@ -48,16 +49,6 @@ export default function Warikan({ user, openId, onOpened }) {
     onError: (e) => setError(e.message || String(e)),
   })
 
-  const flash = (m) => { setInfo(m); setTimeout(() => setInfo(''), 2500) }
-  const share = async () => {
-    const url = inviteUrl(ev.inviteCode)
-    const text = `「${ev.name}」の割り勘に参加してください`
-    try {
-      if (navigator.share) await navigator.share({ title: ev.name, text, url })
-      else { await navigator.clipboard.writeText(url); flash('招待リンクをコピーしました') }
-    } catch (e) { if (e?.name !== 'AbortError') { try { await navigator.clipboard.writeText(url); flash('招待リンクをコピーしました') } catch { setError('リンクをコピーできませんでした') } } }
-  }
-
   const shownError = error || (query.error && !query.data ? query.error.message : '')
 
   // ---- イベント一覧
@@ -66,6 +57,8 @@ export default function Warikan({ user, openId, onOpened }) {
       <section>
         <h1 className="text-2xl font-bold text-primary">割り勘</h1>
         {shownError && <p className="my-2 text-sm text-destructive">{shownError}</p>}
+        <Button variant="outline" className="mt-3 w-full" onClick={() => setJoining(true)}><QrCode />招待リンクで参加</Button>
+        {joining && <JoinByInviteDialog onClose={() => setJoining(false)} onCode={(code) => { setJoining(false); onJoinCode(code) }} />}
         <ul className="mt-4 grid gap-2">
           {events.map((e) => (
             <li key={e.id}>
@@ -80,7 +73,7 @@ export default function Warikan({ user, openId, onOpened }) {
           ))}
           {events.length === 0 && (
             <li className="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground">
-              {query.isPending ? '読み込み中…' : 'イベントはありません。＋から作成するか、招待リンクから参加してください'}
+              {query.isPending ? '読み込み中…' : 'イベントはありません。＋から作成するか、「招待リンクで参加」から参加してください'}
             </li>
           )}
         </ul>
@@ -103,10 +96,9 @@ export default function Warikan({ user, openId, onOpened }) {
       <header className="flex items-center gap-1">
         <Button variant="ghost" size="icon" onClick={() => setSelId(null)} aria-label="イベント一覧へ戻る"><ArrowLeft /></Button>
         <h1 className="min-w-0 flex-1 truncate text-xl font-bold">{ev.name}</h1>
-        <Button variant="outline" size="sm" onClick={share}><Share2 />招待</Button>
+        <Button variant="outline" size="sm" onClick={() => setInviting(true)}><Share2 />招待</Button>
       </header>
       {shownError && <p className="my-2 text-sm text-destructive">{shownError}</p>}
-      {info && <p className="my-2 text-sm text-success">{info}</p>}
 
       <div className="mt-3 rounded-xl border bg-card p-4 shadow-xs">
         <div className="flex items-baseline justify-between">
@@ -187,6 +179,7 @@ export default function Warikan({ user, openId, onOpened }) {
       </div>
 
       <Button size="icon" className="fixed right-5 bottom-24 size-14 rounded-full shadow-lg [&_svg]:size-7" onClick={() => setExpense('new')} aria-label="支出を追加"><Plus /></Button>
+      {inviting && <InviteDialog event={ev} onClose={() => setInviting(false)} />}
       {rule && (
         <ExpenseModal recurring event={ev} expense={rule === 'new' ? null : rule} onClose={() => setRule(null)}
           onSave={(r) => ruleM.mutate({ id: ev.id, r })} />

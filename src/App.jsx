@@ -67,7 +67,7 @@ function Shell({ user }) {
     <>
       <div hidden={tab !== 'todo'}><Todos user={user} onLogout={doLogout} /></div>
       <main className="mx-auto max-w-xl px-4 pt-5 pb-40" hidden={tab !== 'warikan'}>
-        <Warikan user={user} openId={openId} onOpened={() => setOpenId(null)} />
+        <Warikan user={user} openId={openId} onOpened={() => setOpenId(null)} onJoinCode={setJoinCode} />
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-2 border-t bg-card pb-[env(safe-area-inset-bottom)]" aria-label="画面の切り替え">
         {tabs.map(([k, label, Icon]) => (

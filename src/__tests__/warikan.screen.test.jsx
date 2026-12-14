@@ -65,3 +65,28 @@ describe('Warikan', () => {
     expect(await screen.findByText(/毎月25日/)).toBeInTheDocument()
   })
 })
+
+describe('招待リンクで参加', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('共有文ごと貼り付けても、招待コードを取り出して参加確認へ進む', async () => {
+    api.listEvents.mockResolvedValue([])
+    const onJoinCode = vi.fn()
+    setup({ onJoinCode })
+    await userEvent.click(await screen.findByRole('button', { name: '招待リンクで参加' }))
+    await userEvent.type(screen.getByLabelText('招待リンク'), '参加してね https://example.com/todo-pwa/?join=abc123def456&openExternalBrowser=1')
+    await userEvent.click(screen.getByRole('button', { name: '参加' }))
+    expect(onJoinCode).toHaveBeenCalledWith('abc123def456')
+  })
+
+  it('招待コードが無い文字列はエラーにする', async () => {
+    api.listEvents.mockResolvedValue([])
+    const onJoinCode = vi.fn()
+    setup({ onJoinCode })
+    await userEvent.click(await screen.findByRole('button', { name: '招待リンクで参加' }))
+    await userEvent.type(screen.getByLabelText('招待リンク'), 'こんにちは')
+    await userEvent.click(screen.getByRole('button', { name: '参加' }))
+    expect(screen.getByText(/招待リンクが見つかりません/)).toBeInTheDocument()
+    expect(onJoinCode).not.toHaveBeenCalled()
+  })
+})
