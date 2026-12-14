@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\RecurringExpenses;
+use App\Services\SettlementNotifier;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -26,6 +27,7 @@ class PublicController extends Controller
         abort_unless($token !== '' && hash_equals($token, (string) $request->bearerToken()), 401);
 
         RecurringExpenses::run(); // 定期支出(割り勘)
+        SettlementNotifier::run(); // 精算日の通知
         Artisan::call('reminders:send');
 
         return response()->json(['output' => trim(Artisan::output())]);

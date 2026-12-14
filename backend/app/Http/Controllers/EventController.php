@@ -5,7 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Event;
 use App\Models\EventMember;
 use App\Models\Expense;
+use App\Models\Payment;
 use App\Models\RecurringExpense;
+use App\Services\Settlement;
+use App\Services\SettlementNotifier;
 use App\Services\RecurringExpenses;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +23,7 @@ class EventController extends Controller
     {
         RecurringExpenses::run(); // cron を待たずに、期日が来た定期支出を反映
         $events = Event::whereHas('members', fn ($q) => $q->where('user_id', $request->user()->id))
-            ->with(['members', 'expenses.participants', 'recurring.participants'])->orderByDesc('created_at')->get();
+            ->with(['members', 'expenses.participants', 'recurring.participants', 'payments'])->orderByDesc('created_at')->get();
 
         return response()->json($events->map(fn (Event $e) => $this->out($e, $request->user()))->values());
     }
@@ -95,6 +98,7 @@ class EventController extends Controller
         abort_unless($member->user_id === null, 422, 'only guests can be removed');
         $used = Expense::where('payer_id', $member->id)->exists()
             || RecurringExpense::where('payer_id', $member->id)->exists()
+            || Payment::where('from_id', $member->id)->orWhere('to_id', $member->id)->exists()
             || DB::table('expense_participants')->where('member_id', $member->id)->exists()
             || DB::table('recurring_expense_participants')->where('member_id', $member->id)->exists();
         abort_if($used, 422, 'member is used in expenses');
@@ -186,6 +190,68 @@ class EventController extends Controller
         return response()->json($this->out($this->load($event), $request->user()));
     }
 
+    /** 支払い済みの記録 */
+    public function savePayment(Request $request, string $id, string $pid): JsonResponse
+    {
+        $this->assertId($pid);
+        $event = $this->mine($request, $id);
+        $memberIds = $event->members()->pluck('id')->all();
+        $data = $request->validate([
+            'from_id' => ['required', 'integer', 'in:'.implode(',', $memberIds)],
+            'to_id' => ['required', 'integer', 'different:from_id', 'in:'.implode(',', $memberIds)],
+            'amount' => ['required', 'integer', 'min:1', 'max:100000000'],
+        ]);
+        // 同じIDの再送は1件のまま(二度押し対策)。記録は書き換えない
+        $existing = Payment::find($pid);
+        abort_if($existing && $existing->event_id !== $event->id, 403, 'forbidden');
+        if (! $existing) {
+            Payment::create(['id' => $pid, 'event_id' => $event->id] + $data);
+        }
+
+        return response()->json($this->out($this->load($event), $request->user()));
+    }
+
+    public function deletePayment(Request $request, string $id, string $pid): JsonResponse
+    {
+        $event = $this->mine($request, $id);
+        Payment::where('id', $pid)->where('event_id', $event->id)->delete();
+
+        return response()->json($this->out($this->load($event), $request->user()));
+    }
+
+    /** 精算日: none(なし) / once(指定日に1回) / monthly(毎月) */
+    public function saveSettleDate(Request $request, string $id): JsonResponse
+    {
+        $event = $this->mine($request, $id);
+        $data = $request->validate([
+            'type' => ['required', 'in:none,once,monthly'],
+            'date' => ['required_if:type,once', 'nullable', 'date_format:Y-m-d'],
+            'day' => ['required_if:type,monthly', 'nullable', 'integer', 'min:1', 'max:31'],
+        ]);
+        $today = Carbon::parse(Carbon::now(config('app.display_timezone', 'Asia/Tokyo'))->toDateString());
+        $event->update(match ($data['type']) {
+            'none' => ['settle_on' => null, 'settle_day' => null],
+            'once' => ['settle_on' => $data['date'], 'settle_day' => null],
+            'monthly' => ['settle_on' => RecurringExpense::firstOnOrAfter($today, (int) $data['day']), 'settle_day' => $data['day']],
+        } + ['settle_notified_on' => null]);
+
+        return response()->json($this->out($this->load($event), $request->user()));
+    }
+
+    /** 今すぐ催促の通知を送る(1時間に1回まで) */
+    public function remind(Request $request, string $id): JsonResponse
+    {
+        $event = $this->mine($request, $id);
+        abort_if($event->last_reminded_at && Carbon::parse($event->last_reminded_at)->gt(now()->subHour()), 429, 'too soon');
+        abort_unless(Settlement::transfers($this->load($event)), 422, 'nothing to settle');
+        $sent = SettlementNotifier::notify($event, '精算のお願い');
+        if ($sent) {
+            $event->update(['last_reminded_at' => now()]);
+        }
+
+        return response()->json(['sent' => $sent]);
+    }
+
     private function mine(Request $request, string $id): Event
     {
         return Event::where('id', $id)
@@ -205,7 +271,7 @@ class EventController extends Controller
 
     private function load(Event $event): Event
     {
-        return $event->fresh(['members', 'expenses.participants', 'recurring.participants']);
+        return $event->fresh(['members', 'expenses.participants', 'recurring.participants', 'payments']);
     }
 
     private function assertId(string $id): void
@@ -230,6 +296,12 @@ class EventController extends Controller
                 'payer_id' => $x->payer_id,
                 'participant_ids' => $x->participants->pluck('id')->sort()->values(),
                 'paid_on' => $x->paid_on->format('Y-m-d'),
+            ])->values(),
+            'settle_on' => $e->settle_on?->format('Y-m-d'),
+            'settle_day' => $e->settle_day,
+            'payments' => $e->payments->map(fn ($p) => [
+                'id' => $p->id, 'from_id' => $p->from_id, 'to_id' => $p->to_id, 'amount' => $p->amount,
+                'paid_at' => $p->created_at->toIso8601String(),
             ])->values(),
             'recurring' => $e->recurring->map(fn ($r) => [
                 'id' => $r->id,

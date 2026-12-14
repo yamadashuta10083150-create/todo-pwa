@@ -53,7 +53,22 @@ function Shell({ user }) {
     return c || sessionStorage.getItem(JOIN_KEY)
   })
   const [tab, setTab] = useState(joinCode ? 'warikan' : 'todo')
-  const [openId, setOpenId] = useState(null)
+  // 精算の通知から開いたとき(?event=ID)
+  const [openId, setOpenId] = useState(() => {
+    const id = new URLSearchParams(location.search).get('event')
+    if (id) history.replaceState(null, '', location.pathname)
+    return id
+  })
+  useEffect(() => { if (openId) setTab('warikan') }, [openId])
+  useEffect(() => {
+    const onMsg = (e) => {
+      if (e.data?.type !== 'open-event') return
+      qc.invalidateQueries({ queryKey: ['events', user.uid] })
+      setOpenId(e.data.id)
+    }
+    navigator.serviceWorker?.addEventListener('message', onMsg)
+    return () => navigator.serviceWorker?.removeEventListener('message', onMsg)
+  }, [qc, user.uid])
   const closeJoin = () => { sessionStorage.removeItem(JOIN_KEY); setJoinCode(null) }
 
   const doLogout = async () => {

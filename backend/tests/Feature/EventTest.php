@@ -2,7 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\Event;
 use App\Models\Expense;
+use App\Services\Settlement;
+use App\Services\SettlementNotifier;
 use App\Models\RecurringExpense;
 use App\Services\RecurringExpenses;
 use Firebase\JWT\JWT;
@@ -142,5 +145,46 @@ class EventTest extends TestCase
         $this->as('a', 'Alice')->putJson('/api/events/e1/recurring/r1', $rule)->assertOk()->assertJsonCount(1, 'recurring');
         $this->as('b', 'Bob')->deleteJson('/api/events/e1/recurring/r1')->assertStatus(404);
         $this->as('a', 'Alice')->deleteJson('/api/events/e1/recurring/r1')->assertOk()->assertJsonCount(0, 'recurring');
+    }
+
+    public function test_payments_reduce_balance_and_settlement_date(): void
+    {
+        Carbon::setTestNow('2026-12-20 03:00:00'); // JST 12:00
+        $e = $this->as('a', 'Alice')->putJson('/api/events/e1', ['name' => '旅行'])->json();
+        $alice = $e['members'][0]['id'];
+        $e = $this->as('a', 'Alice')->postJson('/api/events/e1/members', ['name' => '友人'])->json();
+        $friend = $e['members'][1]['id'];
+        $this->as('a', 'Alice')->putJson('/api/events/e1/expenses/x1', ['title' => '宿', 'amount' => 1001, 'payer_id' => $alice, 'participant_ids' => [$alice, $friend]])->assertOk();
+
+        $transfers = fn () => Settlement::transfers(Event::with(['members', 'expenses.participants', 'payments'])->find('e1'));
+        $this->assertSame([['from' => $friend, 'to' => $alice, 'amount' => 500]], $transfers());
+
+        $body = ['from_id' => $friend, 'to_id' => $alice, 'amount' => 500];
+        $this->as('b', 'Bob')->putJson('/api/events/e1/payments/p1', $body)->assertStatus(404);
+        $this->as('a', 'Alice')->putJson('/api/events/e1/payments/p1', [...$body, 'to_id' => $friend])->assertStatus(422);
+        $this->as('a', 'Alice')->putJson('/api/events/e1/payments/p1', $body)->assertOk()->assertJsonCount(1, 'payments');
+        $this->as('a', 'Alice')->putJson('/api/events/e1/payments/p1', $body)->assertOk()->assertJsonCount(1, 'payments'); // 二度押し
+        $this->assertSame([], $transfers());
+        $this->as('a', 'Alice')->postJson('/api/events/e1/remind')->assertStatus(422); // 精算するものが無い
+        $this->as('a', 'Alice')->deleteJson('/api/events/e1/payments/p1')->assertOk()->assertJsonCount(0, 'payments');
+        $this->assertCount(1, $transfers());
+
+        // 毎月の精算日: 当日9時以降に処理して翌月へ進む
+        $this->as('a', 'Alice')->putJson('/api/events/e1/settlement-date', ['type' => 'monthly', 'day' => 25])
+            ->assertOk()->assertJsonPath('settle_on', '2026-12-25')->assertJsonPath('settle_day', 25);
+        Carbon::setTestNow('2026-12-24 23:00:00'); // JST 25日 8:00 はまだ
+        SettlementNotifier::run();
+        $this->assertSame('2026-12-25', Event::find('e1')->settle_on->format('Y-m-d'));
+        Carbon::setTestNow('2026-12-25 00:30:00'); // JST 9:30
+        SettlementNotifier::run();
+        $this->assertSame('2027-01-25', Event::find('e1')->settle_on->format('Y-m-d'));
+
+        // 1回だけ / 解除
+        $this->as('a', 'Alice')->putJson('/api/events/e1/settlement-date', ['type' => 'once', 'date' => '2026-12-25'])->assertOk()->assertJsonPath('settle_day', null);
+        SettlementNotifier::run();
+        $this->assertSame('2026-12-25', Event::find('e1')->settle_notified_on->format('Y-m-d'));
+        $this->as('a', 'Alice')->putJson('/api/events/e1/settlement-date', ['type' => 'once'])->assertStatus(422);
+        $this->as('a', 'Alice')->putJson('/api/events/e1/settlement-date', ['type' => 'none'])->assertOk()->assertJsonPath('settle_on', null);
+        Carbon::setTestNow();
     }
 }

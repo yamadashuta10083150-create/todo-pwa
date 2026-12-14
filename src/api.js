@@ -47,6 +47,13 @@ function previewEvents(method, path, body) {
     const i = ev.expenses.findIndex((e) => e.id === x.id)
     if (i >= 0) ev.expenses[i] = x; else ev.expenses.unshift(x)
   }
+  if (parts[3] === 'payments' && method === 'PUT') ev.payments = [{ id: parts[4], from_id: body.from_id, to_id: body.to_id, amount: body.amount, paid_at: new Date().toISOString() }, ...(ev.payments || [])]
+  if (parts[3] === 'payments' && method === 'DELETE') ev.payments = ev.payments.filter((p) => p.id !== parts[4])
+  if (parts[3] === 'settlement-date') {
+    ev.settle_day = body.type === 'monthly' ? body.day : null
+    ev.settle_on = body.type === 'once' ? body.date : body.type === 'monthly' ? '2026-12-' + String(body.day).padStart(2, '0') : null
+  }
+  if (parts[3] === 'remind') return { sent: 1 }
   if (parts[3] === 'recurring' && method === 'PUT') {
     const r = { id: parts[4], title: body.title, amount: body.amount, payer_id: body.payer_id, participant_ids: [...body.participant_ids].sort((a, b) => a - b), day: body.day, next_on: '2026-12-' + String(body.day).padStart(2, '0') }
     const i = ev.recurring.findIndex((x) => x.id === r.id)
@@ -128,6 +135,9 @@ const eventFromServer = (e) => ({
   expenses: e.expenses.map((x) => ({
     id: x.id, title: x.title, amount: x.amount, payerId: x.payer_id, participantIds: x.participant_ids, paidOn: x.paid_on,
   })),
+  settleOn: e.settle_on ?? null,
+  settleDay: e.settle_day ?? null,
+  payments: (e.payments || []).map((p) => ({ id: p.id, fromId: p.from_id, toId: p.to_id, amount: p.amount, paidAt: p.paid_at })),
   recurring: (e.recurring || []).map((r) => ({
     id: r.id, title: r.title, amount: r.amount, payerId: r.payer_id, participantIds: r.participant_ids, day: r.day, nextOn: r.next_on,
   })),
@@ -146,4 +156,8 @@ export const saveRecurring = async (id, r) => eventFromServer(await req('PUT', `
   title: r.title, amount: r.amount, payer_id: r.payerId, participant_ids: r.participantIds, day: r.day,
 }))
 export const removeRecurring = async (id, rid) => eventFromServer(await req('DELETE', `/events/${id}/recurring/${rid}`))
+export const savePayment = async (id, p) => eventFromServer(await req('PUT', `/events/${id}/payments/${p.id}`, { from_id: p.fromId, to_id: p.toId, amount: p.amount }))
+export const removePayment = async (id, pid) => eventFromServer(await req('DELETE', `/events/${id}/payments/${pid}`))
+export const saveSettleDate = async (id, v) => eventFromServer(await req('PUT', `/events/${id}/settlement-date`, v))
+export const remindEvent = (id) => req('POST', `/events/${id}/remind`)
 export const removeExpense = async (id, expenseId) => eventFromServer(await req('DELETE', `/events/${id}/expenses/${expenseId}`))

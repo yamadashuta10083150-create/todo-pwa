@@ -40,3 +40,11 @@ describe('割り勘の計算', () => {
     expect(total(e)).toBe(1000)
   })
 })
+
+describe('支払い済みの反映', () => {
+  it('支払った分だけ残高が減る', () => {
+    const e = ev([1, 2], [[1000, 1, [1, 2]]])
+    e.payments = [{ fromId: 2, toId: 1, amount: 200 }]
+    expect(settle(balances(e))).toEqual([{ from: 2, to: 1, amount: 300 }])
+  })
+})

@@ -17,6 +17,11 @@ export function balances(event) {
     bal[x.payerId] += x.amount
     for (const [id, s] of Object.entries(sharesOf(x))) bal[id] -= s
   }
+  // 支払い済みの分を差し引く
+  for (const p of event.payments || []) {
+    bal[p.fromId] += p.amount
+    bal[p.toId] -= p.amount
+  }
   return bal
 }
 

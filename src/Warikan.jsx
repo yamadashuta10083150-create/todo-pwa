@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, Plus, QrCode, Repeat, Share2, Trash2, Users, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BellRing, CalendarClock, Check, Plus, QrCode, Repeat, Share2, Trash2, Users, X } from 'lucide-react'
 import * as api from './api.js'
 import ExpenseModal from './ExpenseModal.jsx'
+import SettleDateDialog from './SettleDateDialog.jsx'
 import Loading from '@/components/Loading'
 import { InviteDialog, JoinByInviteDialog } from './InviteDialogs.jsx'
 import { balances, settle, total, yen } from './warikan.js'
@@ -22,6 +23,8 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
   const [error, setError] = useState('')
   const [inviting, setInviting] = useState(false)
   const [joining, setJoining] = useState(false)
+  const [dating, setDating] = useState(false)
+  const [info, setInfo] = useState('')
   const [creating, setCreating] = useState(false)
   const [expense, setExpense] = useState(null) // null | 'new' | expense
   const [rule, setRule] = useState(null) // 定期支出: null | 'new' | rule
@@ -43,6 +46,18 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
   const expenseM = useMutation(opts(({ id, x }) => api.saveExpense(id, x), () => setExpense(null)))
   const ruleM = useMutation(opts(({ id, r }) => api.saveRecurring(id, r), () => setRule(null)))
   const ruleDelM = useMutation(opts(({ id, rid }) => api.removeRecurring(id, rid)))
+  const payM = useMutation(opts(({ id, p }) => api.savePayment(id, p)))
+  const unpayM = useMutation(opts(({ id, pid }) => api.removePayment(id, pid)))
+  const dateM = useMutation(opts(({ id, v }) => api.saveSettleDate(id, v), () => setDating(false)))
+  const remindM = useMutation({
+    mutationFn: (id) => api.remindEvent(id),
+    onSuccess: ({ sent }) => {
+      setError('')
+      setInfo(sent ? `${sent}人に通知を送りました` : '通知を受け取れる人がいません。相手に通知をオンにしてもらってください')
+      setTimeout(() => setInfo(''), 5000)
+    },
+    onError: (e) => setError(e.message?.includes('429') ? '催促の通知は1時間に1回までです' : e.message || String(e)),
+  })
   const expenseDelM = useMutation(opts(({ id, xid }) => api.removeExpense(id, xid)))
   const eventDelM = useMutation({
     mutationFn: (id) => api.removeEvent(id),
@@ -100,6 +115,7 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
         <Button variant="outline" size="sm" onClick={() => setInviting(true)}><Share2 />招待</Button>
       </header>
       {shownError && <p className="my-2 text-sm text-destructive">{shownError}</p>}
+      {info && <p role="status" className="my-2 text-sm text-success">{info}</p>}
 
       <div className="mt-3 rounded-xl border bg-card p-4 shadow-xs">
         <div className="flex items-baseline justify-between">
@@ -108,18 +124,49 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
         </div>
         <h2 className="mt-4 mb-2 text-sm font-semibold">精算</h2>
         {transfers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{ev.expenses.length ? '精算は不要です' : '支出を追加すると、精算が表示されます'}</p>
+          <p className="text-sm text-muted-foreground">{ev.payments.length ? 'すべて精算済みです' : ev.expenses.length ? '精算は不要です' : '支出を追加すると、精算が表示されます'}</p>
         ) : (
           <ul className="grid gap-2">
             {transfers.map((t, i) => (
               <li key={i} className={cn('flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm', (t.from === meId || t.to === meId) && 'bg-accent font-medium')}>
                 <span>{label(t.from)}</span><ArrowRight className="size-4 text-muted-foreground" /><span className="flex-1">{label(t.to)}</span>
                 <span className="font-semibold">{yen(t.amount)}</span>
+                <Button variant="outline" size="sm" disabled={payM.isPending}
+                  onClick={() => confirm(`${label(t.from)} → ${label(t.to)} ${yen(t.amount)} を支払い済みにしますか？`) && payM.mutate({ id: ev.id, p: { id: crypto.randomUUID(), fromId: t.from, toId: t.to, amount: t.amount } })}>
+                  <Check />支払い済み
+                </Button>
               </li>
             ))}
           </ul>
         )}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
+          <button className="flex items-center gap-1.5 text-left" onClick={() => setDating(true)}>
+            <CalendarClock className="size-4 text-primary" />
+            精算日: {ev.settleDay ? `毎月${ev.settleDay}日（次回 ${fmtDate(ev.settleOn)}）` : ev.settleOn ? fmtDate(ev.settleOn) : '未設定'}
+            <span className="text-primary underline">変更</span>
+          </button>
+          {transfers.length > 0 && (
+            <Button variant="ghost" size="sm" disabled={remindM.isPending} onClick={() => confirm('支払う人と受け取る人に、通知を送りますか？') && remindM.mutate(ev.id)}>
+              <BellRing />催促を送る
+            </Button>
+          )}
+        </div>
       </div>
+
+      {ev.payments.length > 0 && (
+        <>
+          <h2 className="mt-5 mb-2 text-sm font-semibold">支払い済み</h2>
+          <ul className="grid gap-1.5">
+            {ev.payments.map((p) => (
+              <li key={p.id} className="flex items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-sm text-muted-foreground">
+                <Check className="size-4 text-success" />
+                <span className="flex-1">{label(p.fromId)} → {label(p.toId)} {yen(p.amount)}</span>
+                <Button variant="ghost" size="sm" onClick={() => confirm('この支払いの記録を取り消しますか？') && unpayM.mutate({ id: ev.id, pid: p.id })}>取り消す</Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h2 className="mt-5 mb-2 text-sm font-semibold">支出（{ev.expenses.length}件）</h2>
       <ul className="grid gap-2">
@@ -180,6 +227,7 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
       </div>
 
       <Button size="icon" className="fixed right-5 bottom-24 size-14 rounded-full shadow-lg [&_svg]:size-7" onClick={() => setExpense('new')} aria-label="支出を追加"><Plus /></Button>
+      {dating && <SettleDateDialog event={ev} onClose={() => setDating(false)} onSave={(v) => dateM.mutate({ id: ev.id, v })} />}
       {inviting && <InviteDialog event={ev} onClose={() => setInviting(false)} />}
       {rule && (
         <ExpenseModal recurring event={ev} expense={rule === 'new' ? null : rule} onClose={() => setRule(null)}

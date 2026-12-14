@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('../api.js', () => ({
   listEvents: vi.fn(), saveEvent: vi.fn(), removeEvent: vi.fn(), addGuest: vi.fn(), removeMember: vi.fn(),
-  saveExpense: vi.fn(), removeExpense: vi.fn(), saveRecurring: vi.fn(), removeRecurring: vi.fn(), joinEvent: vi.fn(), eventInvite: vi.fn(),
+  saveExpense: vi.fn(), removeExpense: vi.fn(), saveRecurring: vi.fn(), savePayment: vi.fn(), removePayment: vi.fn(), saveSettleDate: vi.fn(), remindEvent: vi.fn(), removeRecurring: vi.fn(), joinEvent: vi.fn(), eventInvite: vi.fn(),
 }))
 
 import * as api from '../api.js'
@@ -14,7 +14,7 @@ import Warikan from '../Warikan.jsx'
 const event = (expenses = []) => ({
   id: 'e1', name: '箱根旅行', inviteCode: 'abc', isOwner: true,
   members: [{ id: 1, name: 'Alice', isMe: true, guest: false }, { id: 2, name: 'Bob', isMe: false, guest: false }],
-  expenses, recurring: [],
+  expenses, recurring: [], payments: [], settleOn: null, settleDay: null,
 })
 const dinner = { id: 'x1', title: '夕食', amount: 3000, payerId: 1, participantIds: [1, 2], paidOn: '2026-12-13' }
 
@@ -88,5 +88,30 @@ describe('招待リンクで参加', () => {
     await userEvent.click(screen.getByRole('button', { name: '参加' }))
     expect(screen.getByText(/招待リンクが見つかりません/)).toBeInTheDocument()
     expect(onJoinCode).not.toHaveBeenCalled()
+  })
+})
+
+describe('精算', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('支払い済みにすると記録を送り、精算済みになる', async () => {
+    vi.stubGlobal('confirm', () => true)
+    api.listEvents.mockResolvedValue([event([dinner])])
+    api.savePayment.mockResolvedValue({ ...event([dinner]), payments: [{ id: 'p1', fromId: 2, toId: 1, amount: 1500, paidAt: '2026-12-14T00:00:00Z' }] })
+    setup({ openId: 'e1', onOpened: () => {} })
+    await userEvent.click(await screen.findByRole('button', { name: '支払い済み' }))
+    expect(api.savePayment).toHaveBeenCalledWith('e1', expect.objectContaining({ fromId: 2, toId: 1, amount: 1500 }))
+    expect(await screen.findByText('すべて精算済みです')).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
+  it('精算日を毎月で保存する', async () => {
+    api.listEvents.mockResolvedValue([event()])
+    api.saveSettleDate.mockResolvedValue({ ...event(), settleOn: '2026-12-25', settleDay: 25 })
+    setup({ openId: 'e1', onOpened: () => {} })
+    await userEvent.click(await screen.findByRole('button', { name: /精算日/ }))
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(api.saveSettleDate).toHaveBeenCalledWith('e1', { type: 'monthly', day: 25 })
+    expect(await screen.findByText(/毎月25日/)).toBeInTheDocument()
   })
 })

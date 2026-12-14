@@ -11,6 +11,16 @@ class Event extends Model
     protected $keyType = 'string';
     protected $guarded = [];
 
+    protected function casts(): array
+    {
+        return ['settle_on' => 'date:Y-m-d', 'settle_notified_on' => 'date:Y-m-d'];
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class)->orderByDesc('created_at');
+    }
+
     public function members(): HasMany
     {
         return $this->hasMany(EventMember::class)->orderBy('id');

@@ -20,6 +20,14 @@ const ACTIONS = [
 self.addEventListener('push', (event) => {
   let data = {}
   try { data = event.data ? event.data.json() : {} } catch { /* ignore */ }
+  // 割り勘の精算通知: ボタンは付けず、タップでイベントを開く
+  if (data.type === 'warikan') {
+    event.waitUntil(self.registration.showNotification(data.title || '割り勘', {
+      body: data.body || '', icon: 'pwa-192.png', badge: 'pwa-192.png', tag: data.id, renotify: true,
+      data: { eventId: data.eventId },
+    }))
+    return
+  }
   event.waitUntil(
     self.registration.showNotification(data.title || 'リマインダー', {
       body: data.body || '',
@@ -70,9 +78,23 @@ async function openApp(id) {
   await self.clients.openWindow(`${self.registration.scope}?remind=${encodeURIComponent(id || '')}`)
 }
 
+async function openEvent(id) {
+  const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  if (list.length) {
+    await list[0].focus()
+    list[0].postMessage({ type: 'open-event', id })
+    return
+  }
+  await self.clients.openWindow(`${self.registration.scope}?event=${encodeURIComponent(id)}`)
+}
+
 self.addEventListener('notificationclick', (event) => {
   const d = event.notification.data || {}
   event.notification.close()
+  if (d.eventId) {
+    event.waitUntil(openEvent(d.eventId))
+    return
+  }
   if (event.action && d.sigs && d.sigs[event.action]) {
     event.waitUntil(runAction(d, event.action))
   } else {

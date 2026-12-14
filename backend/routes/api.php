@@ -29,6 +29,10 @@ Route::middleware('firebase')->group(function () {
     Route::delete('/events/{id}/members/{memberId}', [EventController::class, 'removeMember']);
     Route::put('/events/{id}/expenses/{expenseId}', [EventController::class, 'saveExpense']);
     Route::delete('/events/{id}/expenses/{expenseId}', [EventController::class, 'deleteExpense']);
+    Route::put('/events/{id}/payments/{pid}', [EventController::class, 'savePayment']);
+    Route::delete('/events/{id}/payments/{pid}', [EventController::class, 'deletePayment']);
+    Route::put('/events/{id}/settlement-date', [EventController::class, 'saveSettleDate']);
+    Route::post('/events/{id}/remind', [EventController::class, 'remind']);
     Route::put('/events/{id}/recurring/{rid}', [EventController::class, 'saveRecurring']);
     Route::delete('/events/{id}/recurring/{rid}', [EventController::class, 'deleteRecurring']);
 
