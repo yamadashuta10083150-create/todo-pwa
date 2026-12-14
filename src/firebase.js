@@ -16,6 +16,7 @@ const auth = firebaseReady ? getAuth(initializeApp(cfg)) : null
 
 export const watchAuth = (cb) => (auth ? onAuthStateChanged(auth, cb) : (cb(null), () => {}))
 
+// 戻り値: true=ログインが進んでいる(画面遷移を待つ) / false=ユーザーが閉じた
 export async function login() {
   const provider = new GoogleAuthProvider()
   try {
@@ -27,7 +28,9 @@ export async function login() {
     } else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
       throw e
     }
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return false
   }
+  return true
 }
 
 export const logout = () => signOut(auth)

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Plus, QrCode, Repeat, Share2, Trash2, Users, X } from 'lucide-react'
 import * as api from './api.js'
 import ExpenseModal from './ExpenseModal.jsx'
+import Loading from '@/components/Loading'
 import { InviteDialog, JoinByInviteDialog } from './InviteDialogs.jsx'
 import { balances, settle, total, yen } from './warikan.js'
 import { Badge } from '@/components/ui/badge'
@@ -73,7 +74,7 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
           ))}
           {events.length === 0 && (
             <li className="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground">
-              {query.isPending ? '読み込み中…' : 'イベントはありません。＋から作成するか、「招待リンクで参加」から参加してください'}
+              {query.isPending ? <Loading /> : 'イベントはありません。＋から作成するか、「招待リンクで参加」から参加してください'}
             </li>
           )}
         </ul>

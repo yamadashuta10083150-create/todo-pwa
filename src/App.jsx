@@ -8,6 +8,7 @@ import TodoModal from './TodoModal.jsx'
 import ReminderSheet from './ReminderSheet.jsx'
 import { normalizeReminder, offsetLabel } from './reminder.js'
 import { PERSIST_KEY } from './queryClient.js'
+import Loading from '@/components/Loading'
 import { Bell, BellOff, CalendarDays, ListTodo, LogOut, Pencil, Plus, Wallet, X } from 'lucide-react'
 import Warikan from './Warikan.jsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -36,7 +37,7 @@ export default function App() {
     return watchAuth(setUser)
   }, [])
 
-  if (user === undefined) return <main className="p-6 text-center text-sm text-muted-foreground">読み込み中…</main>
+  if (user === undefined) return <main className="min-h-screen content-center"><Loading /></main>
   if (!user) return <Login />
   return <Shell key={user.uid} user={user} />
 }
@@ -113,13 +114,19 @@ function JoinDialog({ code, user, onClose, onJoined }) {
 
 function Login() {
   const [error, setError] = useState('')
-  const go = () => login().catch((e) => setError(`ログインに失敗しました: ${e.code || e.message}`))
+  const [busy, setBusy] = useState(false) // 認証が終わって画面が切り替わるまで表示し続ける
+  const go = () => {
+    setBusy(true); setError('')
+    login()
+      .then((ok) => { if (!ok) setBusy(false) })
+      .catch((e) => { setBusy(false); setError(`ログインに失敗しました: ${e.code || e.message}`) })
+  }
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
       <h1 className="text-3xl font-bold text-primary">ワリマ</h1>
       <p className="text-sm text-muted-foreground">ログインすると、どの端末でも同じタスクとリマインドを使えます。</p>
       {firebaseReady
-        ? <Button size="lg" onClick={go}>Googleでログイン</Button>
+        ? (busy ? <Loading label="ログインしています…" /> : <Button size="lg" onClick={go}>Googleでログイン</Button>)
         : <p className="text-sm text-destructive">Firebase が未設定です</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </main>
@@ -342,7 +349,7 @@ export function Todos({ user, onLogout }) {
         ))}
         {rows.length === 0 && (
           <li className="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground">
-            {query.isPending ? '読み込み中…' : 'TODOはありません'}
+            {query.isPending ? <Loading /> : 'TODOはありません'}
           </li>
         )}
       </ul>
