@@ -1,1 +1,13 @@
-﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#4f46e5"/><path d="M140 270l80 80 160-180" fill="none" stroke="#fff" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6d6af8"/>
+      <stop offset="1" stop-color="#4338ca"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- ワリマの「W」。最後の一画がチェックマークのように跳ね上がる(TODO) -->
+  <path d="M112 196L177 340L247 228L317 340L394 188" fill="none" stroke="#fff" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 硬貨(割り勘) -->
+  <circle cx="394" cy="188" r="40" fill="#fbbf24" stroke="#fff" stroke-width="12"/>
+</svg>
