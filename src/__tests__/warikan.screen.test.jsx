@@ -99,7 +99,7 @@ describe('精算', () => {
     api.listEvents.mockResolvedValue([event([dinner])])
     api.savePayment.mockResolvedValue({ ...event([dinner]), payments: [{ id: 'p1', fromId: 2, toId: 1, amount: 1500, paidAt: '2026-12-14T00:00:00Z' }] })
     setup({ openId: 'e1', onOpened: () => {} })
-    await userEvent.click(await screen.findByRole('button', { name: '支払い済み' }))
+    await userEvent.click(await screen.findByRole('button', { name: '支払い済みにする' }))
     expect(api.savePayment).toHaveBeenCalledWith('e1', expect.objectContaining({ fromId: 2, toId: 1, amount: 1500 }))
     expect(await screen.findByText('すべて精算済みです')).toBeInTheDocument()
     vi.unstubAllGlobals()

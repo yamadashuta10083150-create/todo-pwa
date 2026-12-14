@@ -128,12 +128,12 @@ export default function Warikan({ user, openId, onOpened, onJoinCode }) {
         ) : (
           <ul className="grid gap-2">
             {transfers.map((t, i) => (
-              <li key={i} className={cn('flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm', (t.from === meId || t.to === meId) && 'bg-accent font-medium')}>
+              <li key={i} className={cn('flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm', (t.from === meId || t.to === meId) && 'bg-accent font-medium')}>
                 <span>{label(t.from)}</span><ArrowRight className="size-4 text-muted-foreground" /><span className="flex-1">{label(t.to)}</span>
                 <span className="font-semibold">{yen(t.amount)}</span>
-                <Button variant="outline" size="sm" disabled={payM.isPending}
+                <Button size="sm" className="ml-auto" disabled={payM.isPending}
                   onClick={() => confirm(`${label(t.from)} → ${label(t.to)} ${yen(t.amount)} を支払い済みにしますか？`) && payM.mutate({ id: ev.id, p: { id: crypto.randomUUID(), fromId: t.from, toId: t.to, amount: t.amount } })}>
-                  <Check />支払い済み
+                  <Check />支払い済みにする
                 </Button>
               </li>
             ))}
